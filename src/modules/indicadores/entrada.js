@@ -71,19 +71,27 @@ function criarEntradaService(db, core, ind) {
    * (ativos, com código, não calculados, de departamentos que ele edita). As colunas
    * indicador/departamento/unidade/meta são só para orientação e são ignoradas na importação.
    */
-  async function modeloImportacao({ formato = 'xlsx', periodo } = {}) {
+  async function modeloImportacao({ formato = 'xlsx', periodo, responsavel, departamento_id } = {}) {
     const per = periodo ? E.periodo(periodoDe(periodo)) : periodoAnterior();
-    const inds = ind.listar().filter((i) => i.codigo && i.tipo !== 'calculado' && core.podeEditar(i.departamento_id))
+    // Filtros opcionais: só os indicadores de um responsável e/ou de uma área (e das áreas abaixo dela)
+    const area = departamento_id ? Number(departamento_id) : null;
+    const areas = area ? core.descendentes(area) : null;
+    const inds = ind.listar({ responsavel: responsavel || undefined })
+      .filter((i) => i.codigo && i.tipo !== 'calculado' && core.podeEditar(i.departamento_id) && (!areas || areas.includes(i.departamento_id)))
       .sort((a, b) => a.departamento.localeCompare(b.departamento, 'pt-BR') || a.codigo.localeCompare(b.codigo, 'pt-BR', { numeric: true }));
     // Indicadores "Realizado ÷ Base": preencher realizado e base (o % é calculado); os demais: preencher valor
     const comoLancar = (i) => (i.forma_lancamento === 'razao'
       ? `realizado = ${i.rotulo_realizado || 'Realizado'}; base = ${i.rotulo_base || 'Base'} (ou o % em valor)` : 'valor');
+    // Nome do arquivo indica o filtro (ex.: modelo-medicoes-2026-11-silvio.xlsx)
+    const slug = (t) => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+    const sufixo = [responsavel && slug(responsavel), area && slug(db.prepare('SELECT COALESCE(sigla, nome) n FROM departamentos WHERE id=?').get(area)?.n || '')]
+      .filter(Boolean).map((s) => '-' + s).join('');
     const colunas = ['codigo', 'indicador', 'departamento', 'unidade', 'meta', 'periodo', 'valor', 'realizado', 'base', 'comentario', 'como_lancar'];
     const linhas = inds.map((i) => [i.codigo, i.nome, i.departamento, i.unidade || '', i.meta, per, null, null, null, '', comoLancar(i)]);
     if (formato === 'csv') {
       const esc = (v) => { const s = v === null || v === undefined ? '' : String(v); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
       const num = (v) => (typeof v === 'number' ? String(v).replace('.', ',') : v);
-      return { tipo: 'text/csv; charset=utf-8', nome: `modelo-medicoes-${per}.csv`,
+      return { tipo: 'text/csv; charset=utf-8', nome: `modelo-medicoes-${per}${sufixo}.csv`,
         conteudo: '﻿' + [colunas, ...linhas].map((l) => l.map((v) => esc(num(v))).join(';')).join('\r\n') + '\r\n' };
     }
     const ExcelJS = require('exceljs');
@@ -120,7 +128,7 @@ function criarEntradaService(db, core, ind) {
       '5. No sistema: Importar medições → escolha este arquivo → "Validar (simulação)" → "Importar".',
       `Gerado em ${new Date().toLocaleString('pt-BR')} com ${linhas.length} indicador(es) que você pode lançar.`,
     ].forEach((t, i) => { const c = ajuda.getCell(i + 1, 1); c.value = t; if (!i) c.font = { bold: true, size: 13 }; });
-    return { tipo: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', nome: `modelo-medicoes-${per}.xlsx`,
+    return { tipo: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', nome: `modelo-medicoes-${per}${sufixo}.xlsx`,
       conteudo: Buffer.from(await wb.xlsx.writeBuffer()) };
   }
 

@@ -436,28 +436,30 @@ rota('/importar', async (el) => {
     <form id="fFichas" class="filtros" style="margin-top:12px"><label style="flex:1">Arquivo<input type="file" name="arquivo" accept=".csv,.xlsx" required></label>
     <button type="button" class="btn" id="simularFichas">Validar (simulação)</button><button class="btn pri">Importar indicadores</button></form><div id="resultadoFichas"></div></div>
   <div class="card"><h2>2. Medições (resultados)</h2>
-    <p>Envie uma planilha <b>.xlsx</b> ou <b>.csv</b> (separador ; ou ,) com as colunas <code>codigo</code>, <code>periodo</code>, <code>valor</code> e, opcionalmente, <code>comentario</code>.
-    Períodos aceitos: <code>2026-03</code>, <code>03/2026</code> ou uma data. Valores podem usar vírgula decimal.</p>
-    <p class="dica">O modelo já vem com os indicadores que você pode lançar (código, nome, departamento, unidade e meta, para identificação) e o período escolhido.
-      Basta preencher a coluna <code>valor</code>; linhas deixadas em branco são ignoradas. Prefira o modelo Excel: no CSV, o Excel pode transformar o período em data.</p>
-    <div class="filtros"><label>Período do modelo<input type="month" id="perModelo"></label>
-      <a class="btn peq" id="modeloXlsx">Baixar modelo Excel (.xlsx)</a><a class="btn peq" id="modeloCsv">Baixar modelo CSV</a></div>
+    <p>Envie uma planilha <b>.xlsx</b> ou <b>.csv</b> (separador ; ou ,) com as colunas <code>codigo</code>, <code>periodo</code> e <code>valor</code> — ou <code>realizado</code> e <code>base</code>
+    nos indicadores "Realizado ÷ Base", em que o % é calculado — e, opcionalmente, <code>comentario</code>. Períodos aceitos: <code>2026-03</code>, <code>03/2026</code> ou uma data. Valores podem usar vírgula decimal.</p>
+    <p class="dica">O modelo já vem com os indicadores que você pode lançar e o período escolhido; a coluna <code>como_lancar</code> diz o que preencher em cada linha
+      (<code>valor</code>, ou <code>realizado</code> e <code>base</code>). Linhas em branco são ignoradas. Filtre por responsável ou área para gerar a planilha de cada pessoa. Prefira o modelo Excel: no CSV, o Excel pode transformar o período em data.</p>
+    <form class="filtros" id="fModelo" onsubmit="return false"><label>Período do modelo<input type="month" id="perModelo" name="periodo"></label>
+      <label>Responsável<select name="responsavel">${await responsavelOpcoes('')}</select></label>
+      <label>Área<select name="departamento_id">${deptoOpcoesEditaveis('', 'Todas')}</select></label>
+      <a class="btn peq" id="modeloXlsx">Baixar modelo Excel (.xlsx)</a><a class="btn peq" id="modeloCsv">Baixar modelo CSV</a></form>
     <form id="fImp" class="filtros" style="margin-top:12px"><label style="flex:1">Arquivo<input type="file" name="arquivo" accept=".csv,.xlsx" required></label>
     <button type="button" class="btn" id="simular">Validar (simulação)</button><button class="btn pri">Importar</button></form><div id="resultado"></div></div>`;
   const hoje = new Date(); const ant = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
   $('#perModelo', el).value = `${ant.getFullYear()}-${String(ant.getMonth() + 1).padStart(2, '0')}`;
   const linksModelo = () => {
-    const per = $('#perModelo', el).value;
-    $('#modeloXlsx', el).href = '/api/indicadores/importar/modelo?' + qs({ formato: 'xlsx', periodo: per });
-    $('#modeloCsv', el).href = '/api/indicadores/importar/modelo?' + qs({ formato: 'csv', periodo: per });
+    const f = dadosForm($('#fModelo', el)); // período, responsável e área
+    $('#modeloXlsx', el).href = '/api/indicadores/importar/modelo?' + qs({ formato: 'xlsx', ...f });
+    $('#modeloCsv', el).href = '/api/indicadores/importar/modelo?' + qs({ formato: 'csv', ...f });
   };
-  linksModelo(); $('#perModelo', el).addEventListener('change', linksModelo);
+  linksModelo(); $('#fModelo', el).addEventListener('change', linksModelo);
   const enviar = tentar(async (simular) => {
     const f = $('[name=arquivo]', $('#fImp', el)).files[0]; if (!f) { toast('Escolha um arquivo', true); return; }
     const r = await enviarArquivo('/indicadores/importar', f, simular ? { simular: 1 } : {});
     $('#resultado', el).innerHTML = `<div class="aviso ${r.erros ? 'erro' : ''}">${r.simulacao ? 'Simulação: ' : ''}${r.importadas} de ${r.total} linha(s) ${r.simulacao ? 'válidas' : 'importadas'}${r.erros ? `, ${r.erros} com erro` : ''}${r.ignoradas ? ` · ${r.ignoradas} ignorada(s) por estar sem valor` : ''}.</div>
       <div class="tabela-wrap"><table><thead><tr><th>Linha</th><th>Resultado</th><th>Indicador</th><th>Período</th><th class="num">Valor</th></tr></thead><tbody>
-      ${r.linhas.filter((l) => !l.ignorada).map((l) => `<tr><td>${l.linha}</td><td>${l.ok ? selo(l.status || 'atingido', l.status ? rot(l.status) : 'OK') : selo('desvio', 'Erro') + ' ' + esc(l.erro)}</td><td>${esc(l.codigo || '')}</td><td>${esc(l.periodo || '')}</td><td class="num">${fmt(l.valor)}</td></tr>`).join('')}</tbody></table></div>`;
+      ${r.linhas.filter((l) => !l.ignorada).map((l) => `<tr><td>${l.linha}</td><td>${l.ok ? selo(l.status || 'atingido', l.status ? rot(l.status) : 'OK') : selo('desvio', 'Erro') + ' ' + esc(l.erro)}</td><td>${esc(l.codigo || '')}</td><td>${esc(l.periodo || '')}</td><td class="num">${fmt(l.valor)}${l.base != null ? ` <span class="muted">(${fmt(l.realizado)} / ${fmt(l.base)})</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
     if (!simular) toast('Importação concluída');
   });
   $('#simular', el).onclick = () => enviar(true);

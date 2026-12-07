@@ -24,7 +24,8 @@ function rotasIndicadores(s, { entrada, ia, fichas }) {
   r.post('/fichas/importar', express.raw({ type: () => true, limit: '12mb' }), assinc(async (req, res) =>
     res.json(await fichas.importar(req.query.nome, req.body, { simular: req.query.simular === '1' }))));
   r.get('/importar/modelo', assinc(async (req, res) => {
-    const m = await entrada.modeloImportacao({ formato: req.query.formato === 'csv' ? 'csv' : 'xlsx', periodo: req.query.periodo });
+    const m = await entrada.modeloImportacao({ formato: req.query.formato === 'csv' ? 'csv' : 'xlsx', periodo: req.query.periodo,
+      responsavel: req.query.responsavel, departamento_id: req.query.departamento_id });
     res.type(m.tipo).attachment(m.nome).send(m.conteudo);
   }));
   r.post('/importar', express.raw({ type: () => true, limit: '12mb' }), assinc(async (req, res) =>

@@ -220,6 +220,16 @@ test('modelo de importação com código e nome dos indicadores; linhas sem valo
   const fin = await entrarComo('fin@x.com', 'senha-fin-1');
   const csvFin = (await fin('GET', '/indicadores/importar/modelo?formato=csv')).body.replace(/^﻿/, '').trim().split(/\r\n/);
   assert.deepEqual(csvFin.slice(1).map((l) => l.split(';')[0]), ['FIN-01']);
+
+  // Filtros do modelo: por responsável e por área (nome do arquivo indica o filtro)
+  await novo({ codigo: 'COM-03', nome: 'Da Ana', meta: 1, responsavel: 'Ana Souza' });
+  const codigos = async (q) => (await req('GET', `/indicadores/importar/modelo?formato=csv&periodo=2026-05&${q}`)).body
+    .replace(/^﻿/, '').trim().split(/\r\n/).slice(1).map((l) => l.split(';')[0]);
+  assert.deepEqual(await codigos('responsavel=Ana%20Souza'), ['COM-03']);
+  assert.deepEqual(await codigos(`departamento_id=${outro.id}`), ['FIN-01']);
+  assert.deepEqual(await codigos(`responsavel=Ana%20Souza&departamento_id=${outro.id}`), [], 'filtros combinados');
+  const rArq = await req('GET', '/indicadores/importar/modelo?periodo=2026-05&responsavel=Ana%20Souza', undefined, { binario: true });
+  assert.match(rArq.headers.get('content-disposition'), /modelo-medicoes-2026-05-ana-souza\.xlsx/);
   assert.equal((await req('GET', '/indicadores/importar/modelo?periodo=abc')).status, 400);
 });
 
