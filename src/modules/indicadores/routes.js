@@ -3,7 +3,7 @@ const express = require('express');
 
 const assinc = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 
-function rotasIndicadores(s, { entrada, ia, fichas }) {
+function rotasIndicadores(s, { entrada, ia, fichas, envio }) {
   const r = express.Router();
   const id = (req, k = 'id') => Number(req.params[k]);
 
@@ -16,6 +16,13 @@ function rotasIndicadores(s, { entrada, ia, fichas }) {
   r.put('/objetivos/:oid', (req, res) => res.json(s.salvarObjetivo(req.body, id(req, 'oid'))));
   r.delete('/objetivos/:oid', (req, res) => { s.excluirObjetivo(id(req, 'oid')); res.status(204).end(); });
 
+  // Envio automático das planilhas de lançamento (prévia, teste e envio manual) — diretoria/admin
+  if (envio) {
+    r.get('/envios', (req, res) => res.json(envio.previa({ periodo: req.query.periodo })));
+    r.post('/envios/teste', assinc(async (req, res) => res.json(await envio.enviarTeste(req.body || {}))));
+    r.post('/envios/executar', assinc(async (req, res) =>
+      res.json(await envio.enviar({ tipo: req.body?.tipo, periodo: req.body?.periodo, forcar: !!req.body?.forcar }))));
+  }
   // Cadastro em lote (fichas de indicadores)
   r.get('/fichas/modelo', assinc(async (req, res) => {
     const m = await fichas.modelo({ incluirAtuais: req.query.vazio !== '1' });

@@ -4,6 +4,7 @@ const migrar = require('./schema');
 const { criarIndicadoresService } = require('./service');
 const { criarEntradaService } = require('./entrada');
 const { criarFichasService } = require('./fichas');
+const { criarEnvioService } = require('./envio');
 const { criarIaService } = require('./ia');
 const { rotasIndicadores, rotasPlanos } = require('./routes');
 const { registrarAlertasIndicadores } = require('./alertas');
@@ -20,8 +21,11 @@ module.exports = {
     // Coleta das integrações a cada 6 horas (o período é sobrescrito, então repetir é seguro)
     agendador?.registrar('integracoes_indicadores', 6 * 60 * 60e3, () => entrada.executarTodas());
     const fichas = criarFichasService(db, core, service);
-    app.use('/api/indicadores', rotasIndicadores(service, { entrada, ia, fichas }));
+    // Envio automático das planilhas de lançamento (e-mail + resumo no Teams): verificação de hora em hora
+    const envio = notificacoes ? criarEnvioService(db, core, service, entrada, notificacoes) : null;
+    if (envio) agendador?.registrar('envio_planilhas', 60 * 60e3, () => envio.verificarAgendados());
+    app.use('/api/indicadores', rotasIndicadores(service, { entrada, ia, fichas, envio }));
     app.use('/api/planos', rotasPlanos(service));
-    return { service, entrada, ia, api: service.api };
+    return { service, entrada, ia, envio, api: service.api };
   },
 };

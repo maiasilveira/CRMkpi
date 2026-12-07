@@ -71,13 +71,16 @@ function criarEntradaService(db, core, ind) {
    * (ativos, com código, não calculados, de departamentos que ele edita). As colunas
    * indicador/departamento/unidade/meta são só para orientação e são ignoradas na importação.
    */
-  async function modeloImportacao({ formato = 'xlsx', periodo, responsavel, departamento_id } = {}) {
+  async function modeloImportacao({ formato = 'xlsx', periodo, responsavel, departamento_id, codigos } = {}) {
     const per = periodo ? E.periodo(periodoDe(periodo)) : periodoAnterior();
-    // Filtros opcionais: só os indicadores de um responsável e/ou de uma área (e das áreas abaixo dela)
+    // Filtros opcionais: só os indicadores de um responsável e/ou de uma área (e das áreas abaixo dela);
+    // "codigos" (uso interno, ex.: envio automático) restringe a uma lista exata
     const area = departamento_id ? Number(departamento_id) : null;
     const areas = area ? core.descendentes(area) : null;
-    const inds = ind.listar({ responsavel: responsavel || undefined })
-      .filter((i) => i.codigo && i.tipo !== 'calculado' && core.podeEditar(i.departamento_id) && (!areas || areas.includes(i.departamento_id)))
+    const lista = codigos ? new Set(codigos) : null;
+    const inds = ind.listar({ responsavel: lista ? undefined : responsavel || undefined })
+      .filter((i) => i.codigo && i.tipo !== 'calculado' && core.podeEditar(i.departamento_id) && (!areas || areas.includes(i.departamento_id))
+        && (!lista || lista.has(i.codigo)))
       .sort((a, b) => a.departamento.localeCompare(b.departamento, 'pt-BR') || a.codigo.localeCompare(b.codigo, 'pt-BR', { numeric: true }));
     // Indicadores "Realizado ÷ Base": preencher realizado e base (o % é calculado); os demais: preencher valor
     const comoLancar = (i) => (i.forma_lancamento === 'razao'

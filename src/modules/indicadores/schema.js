@@ -136,6 +136,20 @@ const PASSOS = [
     addColuna(db, 'ind_medicoes', 'realizado', 'REAL');
     addColuna(db, 'ind_medicoes', 'base', 'REAL');
   },
+  // v4 — registro do envio automático das planilhas de lançamento (um registro por período, tipo e responsável)
+  `CREATE TABLE ind_envios (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    periodo TEXT NOT NULL,                  -- AAAA-MM das medições
+    tipo TEXT NOT NULL,                     -- planilha | lembrete
+    responsavel TEXT NOT NULL,
+    usuario_id INTEGER REFERENCES usuarios(id) ON DELETE SET NULL,
+    email TEXT,
+    indicadores INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,                   -- enviado | sem_email | nao_configurado | erro: ...
+    detalhe TEXT,
+    enviado_em TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (periodo, tipo, responsavel)
+  );`,
 ];
 
 module.exports = function migrarIndicadores(db) {

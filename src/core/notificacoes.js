@@ -22,11 +22,23 @@ function criarNotificacoesService(core, { transporteEmail } = {}) {
     if (chave !== chaveTransporte) { transporteCache = require('nodemailer').createTransport(cfg); chaveTransporte = chave; }
     return transporteCache;
   }
-  async function enviarEmail(para, assunto, texto) {
+  async function enviarEmail(para, assunto, texto, { anexos } = {}) {
     const t = transporte();
     if (!t) return 'nao_configurado';
-    await t.sendMail({ from: core.obterConfig('smtp_remetente', 'kpi@localhost'), to: para, subject: assunto, text: texto });
+    await t.sendMail({ from: core.obterConfig('smtp_remetente', 'kpi@localhost'), to: para, subject: assunto, text: texto,
+      ...(anexos?.length ? { attachments: anexos } : {}) });
     return 'enviado';
+  }
+  /** Publica um texto nos canais configurados (Teams/Slack). Retorna o status por canal. */
+  async function postarCanais(texto) {
+    const r = {};
+    for (const [chave, canal] of [['teams_webhook', 'teams'], ['slack_webhook', 'slack']]) {
+      const url = core.obterConfig(chave);
+      if (!url) { r[canal] = 'nao_configurado'; continue; }
+      try { r[canal] = await enviarWebhook(url, texto); } catch (e) { r[canal] = 'erro: ' + e.message; }
+      registrarEnvio(canal, 'webhook', r[canal]);
+    }
+    return r;
   }
   async function enviarWebhook(url, texto) {
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: texto }) });
@@ -155,7 +167,7 @@ function criarNotificacoesService(core, { transporteEmail } = {}) {
   ev.on('notificar', seguro(({ usuarios, ...n }) => notificar(usuarios, n)));
 
   return { notificar, gestoresDe, porPerfil, porNome, listar, marcarLida, marcarTodas, registrarVerificacao, executarVerificacoes,
-    testarCanais, enviados: () => { core.exigirPerfil(); return enviados; }, E };
+    testarCanais, enviarEmail, postarCanais, registrarEnvio, appUrl, emailConfigurado: () => !!transporte(), enviados: () => { core.exigirPerfil(); return enviados; }, E };
 }
 
 module.exports = { criarNotificacoesService };

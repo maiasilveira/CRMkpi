@@ -87,24 +87,71 @@ rota('/admin/config', async (el) => {
     <div class="card"><h2>Microsoft Teams e Slack</h2><div class="campos"><label class="largo">Webhook do Teams<input name="teams_webhook" value="${esc(c.teams_webhook)}" placeholder="https://…webhook.office.com/…"></label>
       <label class="largo">Webhook do Slack<input name="slack_webhook" value="${esc(c.slack_webhook)}" placeholder="https://hooks.slack.com/services/…"></label></div>
       <p class="dica">Desvios, apurações e alertas de prazo são publicados no canal configurado.</p></div>
+    ${temModulo('indicadores') ? `<div class="card"><h2>Envio automático das planilhas</h2><div class="campos">
+      <label class="check largo"><input type="checkbox" name="envio_planilhas_ativo" ${c.envio_planilhas_ativo === '1' ? 'checked' : ''}> Enviar todo mês, por e-mail, a planilha de lançamento de cada responsável</label>
+      <label>Dia do envio<input type="number" min="1" max="28" name="envio_planilhas_dia" value="${esc(c.envio_planilhas_dia ?? 1)}"></label>
+      <label>Dia do lembrete<input type="number" min="1" max="28" name="envio_lembrete_dia" value="${esc(c.envio_lembrete_dia ?? 8)}"></label>
+      <label class="check largo"><input type="checkbox" name="envio_teams_resumo" ${c.envio_teams_resumo === '0' ? '' : 'checked'}> Publicar resumo no canal do Teams/Slack</label></div>
+      <p class="dica">Cada responsável recebe a planilha do mês anterior só com os seus indicadores (a partir do dia do envio). No dia do lembrete, quem ainda tem
+        indicadores sem resultado recebe um lembrete. O prazo é o dia-limite de lançamento (Geral). Ninguém recebe a mesma mensagem duas vezes.</p></div>` : ''}
   </div><div class="rodape-form"><button type="button" class="btn" id="testar">Enviar teste</button><button type="button" class="btn" id="verificar">Executar verificações agora</button><button class="btn pri">Salvar</button></div></form>
   ${temModulo('indicadores') ? `<div class="card" id="cardPerspectivas" style="margin-top:16px"><h2>Perspectivas do mapa estratégico (BSC)</h2>
     <p class="dica">Renomeie, reordene, inclua ou exclua perspectivas (até 10). Renomear mantém os objetivos e indicadores vinculados.
       Uma perspectiva só pode ser excluída quando não tiver objetivos nem indicadores vinculados.</p>
     <div id="listaPersp"></div>
     <div class="rodape-form"><button type="button" class="btn" id="addPersp">+ Perspectiva</button><button type="button" class="btn pri" id="salvarPersp">Salvar perspectivas</button></div></div>` : ''}
+  ${temModulo('indicadores') ? '<div class="card" id="cardEnvios" style="margin-top:16px"></div>' : ''}
   <div class="grid g2" style="margin-top:16px"><div class="card"><h2>Tarefas agendadas</h2><table><tbody>${tarefas.map((t) => `<tr><td>${esc(t.nome)}</td><td>a cada ${t.intervalo_min} min</td><td class="muted">${t.ultimo ? dataHoraBR(t.ultimo.em) + (t.ultimo.erro ? ' — erro: ' + esc(t.ultimo.erro) : '') : 'ainda não executada'}</td></tr>`).join('')}</tbody></table></div>
     <div class="card"><h2>Últimos envios</h2>${envios.length ? `<table><tbody>${envios.slice(0, 15).map((e) => `<tr><td>${esc(e.canal)}</td><td>${esc(e.destino)}</td><td class="muted">${esc(e.status)}</td><td class="muted">${dataHoraBR(e.em)}</td></tr>`).join('')}</tbody></table>` : vazio('Nenhum envio desde que o servidor iniciou')}</div></div>`;
   $('#fCfg', el).addEventListener('submit', tentar(async (e) => {
     e.preventDefault();
     const d = dadosForm(e.target);
     d.ia_habilitada = d.ia_habilitada ? '1' : '0'; d.smtp_seguro = d.smtp_seguro ? '1' : '0';
+    if (temModulo('indicadores')) { d.envio_planilhas_ativo = d.envio_planilhas_ativo ? '1' : '0'; d.envio_teams_resumo = d.envio_teams_resumo ? '1' : '0'; }
     await api('/configuracoes', { metodo: 'PUT', corpo: d }); toast('Configurações salvas');
+    if (temModulo('indicadores')) await painelEnvios(el);
   }));
   $('#testar', el).onclick = tentar(async () => { const r = await api('/notificacoes/teste', { metodo: 'POST' }); toast(Object.entries(r).map(([k, v]) => `${k}: ${v}`).join(' · ')); });
   $('#verificar', el).onclick = tentar(async () => { const r = await api('/notificacoes/verificar', { metodo: 'POST' }); toast(`${r.notificacoes_criadas} notificação(ões) criada(s)`); atualizarSino(); });
   if (temModulo('indicadores')) await editorPerspectivas(el);
+  if (temModulo('indicadores')) await painelEnvios(el);
 });
+
+/** Prévia e controle do envio das planilhas: quem recebe, com qual e-mail, o que já foi enviado; teste e envio manual. */
+async function painelEnvios(el, periodo) {
+  const card = $('#cardEnvios', el); if (!card) return;
+  const p = await api('/indicadores/envios?' + qs({ periodo }));
+  const st = (x) => (!x ? '<span class="muted">—</span>' : x.status === 'enviado' ? selo('atingido', 'enviado ' + dataHoraBR(x.em))
+    : x.status === 'sem_email' ? selo('atencao', 'sem e-mail') : x.status === 'nao_configurado' ? selo('pendente', 'e-mail não configurado') : selo('desvio', x.status));
+  const semEmail = p.destinatarios.filter((d) => !d.email).length;
+  card.innerHTML = `<div class="depto-topo"><h2 style="margin:0">Planilhas de lançamento — destinatários</h2>
+      <label class="inline">Período <input type="month" id="perEnvio" value="${esc(p.periodo)}"></label></div>
+    ${!p.smtp_configurado ? '<div class="aviso erro">O e-mail (SMTP) não está configurado: os envios ficam pendentes até a configuração.</div>' : ''}
+    ${semEmail ? `<p class="dica">${semEmail} responsável(is) sem e-mail: o "responsável" do indicador precisa ter o mesmo nome de um usuário ativo com e-mail (Usuários).</p>` : ''}
+    <div class="tabela-wrap"><table class="compacta"><thead><tr><th>Responsável</th><th>Usuário / e-mail</th><th class="num">Indicadores</th><th class="num">Pendentes</th><th>Planilha</th><th>Lembrete</th></tr></thead><tbody>
+    ${p.destinatarios.map((d) => `<tr><td><b>${esc(d.responsavel)}</b></td><td>${d.email ? `${esc(d.usuario)} <span class="muted">${esc(d.email)}</span>` : `<span class="muted">${esc(d.motivo)}</span>`}</td>
+      <td class="num">${d.indicadores}</td><td class="num">${d.pendentes || '—'}</td><td>${st(d.planilha)}</td><td>${st(d.lembrete)}</td></tr>`).join('') || '<tr><td colspan="6" class="vazio">Nenhum indicador com responsável</td></tr>'}</tbody></table></div>
+    ${p.sem_responsavel ? `<p class="dica">${p.sem_responsavel} indicador(es) sem responsável não entram no envio.</p>` : ''}
+    <div class="rodape-form"><select id="respTeste" aria-label="Responsável para o teste">${opcoes(p.destinatarios.map((d) => [d.responsavel, d.responsavel]), '')}</select>
+      <button type="button" class="btn" id="envTeste">Enviar teste para mim</button>
+      <button type="button" class="btn" id="envLembrete">Enviar lembrete agora</button>
+      <button type="button" class="btn pri" id="envAgora">Enviar planilhas agora</button></div>
+    <div id="resEnvio"></div>`;
+  $('#perEnvio', card).onchange = (e) => painelEnvios(el, e.target.value);
+  const resumo = (r) => `${r.enviados} enviada(s), ${r.ja_enviados} já enviada(s) antes, ${r.sem_email} sem e-mail${r.nao_configurado ? `, ${r.nao_configurado} aguardando configuração do e-mail` : ''}${r.erros ? `, ${r.erros} com erro` : ''}`;
+  $('#envTeste', card).onclick = tentar(async () => {
+    const r = await api('/indicadores/envios/teste', { metodo: 'POST', corpo: { responsavel: $('#respTeste', card).value, periodo: p.periodo } });
+    toast(r.status === 'enviado' ? `Teste enviado para ${r.para} (planilha de ${r.responsavel}, ${r.indicadores} indicador(es))` : `Teste: ${r.status === 'nao_configurado' ? 'e-mail não configurado' : r.status}`, r.status !== 'enviado');
+  });
+  const executar = (tipo) => tentar(async () => {
+    if (!confirmar(tipo === 'lembrete' ? `Enviar agora o lembrete de ${mesBR(p.periodo)} a quem tem indicadores pendentes?` : `Enviar agora as planilhas de ${mesBR(p.periodo)} a todos os responsáveis com e-mail? Quem já recebeu não recebe de novo.`)) return;
+    const r = await api('/indicadores/envios/executar', { metodo: 'POST', corpo: { tipo, periodo: p.periodo } });
+    toast(`${tipo === 'lembrete' ? 'Lembretes' : 'Planilhas'}: ${resumo(r)}`, !!(r.erros || r.nao_configurado));
+    await painelEnvios(el, p.periodo);
+  });
+  $('#envAgora', card).onclick = executar('planilha');
+  $('#envLembrete', card).onclick = executar('lembrete');
+}
 
 async function editorPerspectivas(el) {
   let persp = await api('/indicadores/perspectivas');
