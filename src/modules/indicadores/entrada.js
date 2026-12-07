@@ -13,30 +13,45 @@ function criarEntradaService(db, core, ind) {
    */
   async function importarMedicoes(nomeArquivo, conteudo, { simular = false } = {}) {
     const linhas = await lerPlanilha(nomeArquivo, conteudo);
-    E.exigir('codigo' in linhas[0].dados && 'periodo' in linhas[0].dados && 'valor' in linhas[0].dados,
-      'Cabeçalho deve conter as colunas: codigo, periodo, valor (e opcionalmente comentario)');
+    const cab = linhas[0].dados;
+    E.exigir('codigo' in cab && 'periodo' in cab && ('valor' in cab || ('realizado' in cab && 'base' in cab)),
+      'Cabeçalho deve conter as colunas: codigo, periodo e valor (ou realizado e base), e opcionalmente comentario');
+    const vazio = (v) => v === null || v === undefined || String(v).trim() === '';
     const resultado = [];
     const executar = () => {
       for (const { linha, dados } of linhas) {
         // Linha do modelo deixada sem valor: ignorada (não é erro).
-        if (dados.valor === null || dados.valor === undefined || String(dados.valor).trim() === '') {
+        if (vazio(dados.valor) && vazio(dados.realizado) && vazio(dados.base)) {
           resultado.push({ linha, ok: true, ignorada: true, codigo: String(dados.codigo ?? '').trim(), periodo: dados.periodo ? periodoDe(dados.periodo) : '' });
           continue;
         }
         try {
           const i = ind.porCodigo(String(dados.codigo ?? '').trim());
           E.exigir(i, `Indicador "${dados.codigo}" não encontrado`);
-          const valor = numeroDe(dados.valor);
-          E.exigir(valor !== null && !Number.isNaN(valor), `Valor inválido: "${dados.valor}"`);
+          // Realizado e Base (o % é calculado) ou o valor direto
+          let valor = null; let realizado = null; let base = null;
+          if (!vazio(dados.realizado) || !vazio(dados.base)) {
+            realizado = numeroDe(dados.realizado); base = numeroDe(dados.base);
+            E.exigir(realizado !== null && !Number.isNaN(realizado) && base !== null && !Number.isNaN(base),
+              `Informe realizado e base numéricos (realizado "${dados.realizado ?? ''}", base "${dados.base ?? ''}")`);
+            E.exigir(realizado >= 0, 'O Realizado não pode ser negativo');
+            E.exigir(base > 0, 'A Base deve ser maior que zero');
+            valor = Math.round((realizado / base) * 100 * 10000) / 10000;
+          } else {
+            valor = numeroDe(dados.valor);
+            E.exigir(valor !== null && !Number.isNaN(valor), `Valor inválido: "${dados.valor}"`);
+          }
           const periodo = periodoDe(dados.periodo);
           if (simular) {
             core.garantirEditar(i.departamento_id);
             E.periodo(periodo);
             E.exigir(i.tipo !== 'calculado', 'Indicador calculado não aceita lançamento');
-            resultado.push({ linha, ok: true, codigo: i.codigo, periodo, valor });
+            resultado.push({ linha, ok: true, codigo: i.codigo, periodo, valor, realizado, base });
           } else {
-            const m = ind.registrarMedicao(i.id, { periodo, valor, comentario: dados.comentario || 'Importado de planilha' });
-            resultado.push({ linha, ok: true, codigo: i.codigo, periodo, valor, status: m.status });
+            const m = ind.registrarMedicao(i.id, realizado !== null
+              ? { periodo, realizado, base, comentario: dados.comentario || 'Importado de planilha' }
+              : { periodo, valor, comentario: dados.comentario || 'Importado de planilha' });
+            resultado.push({ linha, ok: true, codigo: i.codigo, periodo, valor: m.valor, realizado, base, status: m.status });
           }
         } catch (e) {
           resultado.push({ linha, ok: false, erro: e.message });
@@ -60,8 +75,11 @@ function criarEntradaService(db, core, ind) {
     const per = periodo ? E.periodo(periodoDe(periodo)) : periodoAnterior();
     const inds = ind.listar().filter((i) => i.codigo && i.tipo !== 'calculado' && core.podeEditar(i.departamento_id))
       .sort((a, b) => a.departamento.localeCompare(b.departamento, 'pt-BR') || a.codigo.localeCompare(b.codigo, 'pt-BR', { numeric: true }));
-    const colunas = ['codigo', 'indicador', 'departamento', 'unidade', 'meta', 'periodo', 'valor', 'comentario'];
-    const linhas = inds.map((i) => [i.codigo, i.nome, i.departamento, i.unidade || '', i.meta, per, null, '']);
+    // Indicadores "Realizado ÷ Base": preencher realizado e base (o % é calculado); os demais: preencher valor
+    const comoLancar = (i) => (i.forma_lancamento === 'razao'
+      ? `realizado = ${i.rotulo_realizado || 'Realizado'}; base = ${i.rotulo_base || 'Base'} (ou o % em valor)` : 'valor');
+    const colunas = ['codigo', 'indicador', 'departamento', 'unidade', 'meta', 'periodo', 'valor', 'realizado', 'base', 'comentario', 'como_lancar'];
+    const linhas = inds.map((i) => [i.codigo, i.nome, i.departamento, i.unidade || '', i.meta, per, null, null, null, '', comoLancar(i)]);
     if (formato === 'csv') {
       const esc = (v) => { const s = v === null || v === undefined ? '' : String(v); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
       const num = (v) => (typeof v === 'number' ? String(v).replace('.', ',') : v);
@@ -75,7 +93,8 @@ function criarEntradaService(db, core, ind) {
       { header: 'codigo', key: 'codigo', width: 12 }, { header: 'indicador', key: 'indicador', width: 46 },
       { header: 'departamento', key: 'departamento', width: 26 }, { header: 'unidade', key: 'unidade', width: 10 },
       { header: 'meta', key: 'meta', width: 10 }, { header: 'periodo', key: 'periodo', width: 10, style: { numFmt: '@' } },
-      { header: 'valor', key: 'valor', width: 12 }, { header: 'comentario', key: 'comentario', width: 40 },
+      { header: 'valor', key: 'valor', width: 12 }, { header: 'realizado', key: 'realizado', width: 12 }, { header: 'base', key: 'base', width: 12 },
+      { header: 'comentario', key: 'comentario', width: 36 }, { header: 'como_lancar', key: 'como_lancar', width: 60 },
     ];
     for (const l of linhas) ws.addRow(l);
     const cab = ws.getRow(1);
@@ -83,8 +102,10 @@ function criarEntradaService(db, core, ind) {
     cab.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2F5BD3' } };
     // Colunas de orientação em cinza; colunas a preencher em amarelo claro.
     for (let r = 2; r <= linhas.length + 1; r++) {
-      for (const c of [2, 3, 4, 5]) ws.getCell(r, c).font = { color: { argb: 'FF666666' } };
-      for (const c of [7, 8]) ws.getCell(r, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF8DC' } };
+      for (const c of [2, 3, 4, 5, 11]) ws.getCell(r, c).font = { color: { argb: 'FF666666' } };
+      // Destaca o que preencher: realizado e base (indicadores Realizado ÷ Base) ou valor (demais)
+      const razao = String(ws.getCell(r, 11).value).startsWith('realizado');
+      for (const c of razao ? [8, 9, 10] : [7, 10]) ws.getCell(r, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF8DC' } };
       ws.getCell(r, 6).numFmt = '@';
     }
     const ajuda = wb.addWorksheet('Instruções');
@@ -92,6 +113,7 @@ function criarEntradaService(db, core, ind) {
     [
       'Como preencher',
       '1. Preencha a coluna "valor" de cada indicador (pode usar vírgula decimal). Linhas sem valor são ignoradas.',
+      '   Indicadores "Realizado ÷ Base" (veja a coluna como_lancar): preencha "realizado" e "base" — o % é calculado (realizado ÷ base × 100). Se preferir, informe só o % em "valor".',
       '2. Confira a coluna "periodo" (formato AAAA-MM). Para lançar outro mês, altere o período na linha.',
       '3. "comentario" é opcional.',
       '4. As colunas indicador, departamento, unidade e meta são apenas para identificação: não altere a coluna "codigo".',

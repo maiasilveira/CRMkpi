@@ -51,7 +51,13 @@ function criarIndicadoresService(db, core) {
       tipo: E.umDe(d.tipo, 'tipo', ['manual', 'calculado'], 'manual'),
       formula_calculo: E.texto(d.formula_calculo, 'formula_calculo'),
       objetivo_id: E.numero(d.objetivo_id, 'objetivo_id'),
+      // Forma de lançamento: valor direto ou Realizado ÷ Base × 100 (rótulos orientam quem lança)
+      forma_lancamento: E.umDe(d.forma_lancamento, 'forma_lancamento', ['direto', 'razao'], 'direto'),
+      rotulo_realizado: E.texto(d.rotulo_realizado, 'rotulo_realizado'),
+      rotulo_base: E.texto(d.rotulo_base, 'rotulo_base'),
     };
+    if (ind.tipo === 'calculado') ind.forma_lancamento = 'direto';
+    if (ind.forma_lancamento === 'direto') { ind.rotulo_realizado = null; ind.rotulo_base = null; }
     if (ind.perspectiva) E.umDe(ind.perspectiva, 'perspectiva', chavesPerspectivas());
     if (ind.objetivo_id) E.exigir(db.prepare('SELECT 1 FROM ind_objetivos WHERE id=?').get(ind.objetivo_id), 'Objetivo estratégico não encontrado');
     if (ind.tipo === 'calculado') validarFormula(ind);
@@ -166,22 +172,33 @@ function criarIndicadoresService(db, core) {
     core.garantirEditar(indBase.departamento_id);
     E.exigir(interno || indBase.tipo !== 'calculado', 'Indicador calculado: o valor é obtido automaticamente pela fórmula');
     const periodo = E.periodo(dados.periodo);
-    const valor = E.numero(dados.valor, 'valor', { obrigatorio: true });
+    // Realizado e Base informados: o valor é calculado (Realizado ÷ Base × 100); senão, valor direto
+    const realizado = E.numero(dados.realizado, 'realizado');
+    const base = E.numero(dados.base, 'base');
+    let valor;
+    if (realizado !== null || base !== null) {
+      E.exigir(realizado !== null && base !== null, 'Informe o Realizado e a Base (ou apenas o valor em %)');
+      E.exigir(realizado >= 0, 'O Realizado não pode ser negativo');
+      E.exigir(base > 0, 'A Base deve ser maior que zero (sem ocorrências no período, não há percentual a lançar)');
+      valor = Math.round((realizado / base) * 100 * 10000) / 10000;
+    } else {
+      valor = E.numero(dados.valor, 'valor', { obrigatorio: true });
+    }
     const ind = metaVigente(indBase, periodo);
     const status = calc.classificar(ind, valor);
     const existente = db.prepare('SELECT id FROM ind_medicoes WHERE indicador_id=? AND periodo=?').get(indicadorId, periodo);
-    const args = [valor, ind.meta, ind.limite_inferior, ind.limite_superior, status,
+    const args = [valor, realizado, base, ind.meta, ind.limite_inferior, ind.limite_superior, status,
       E.texto(dados.comentario, 'comentario'), E.texto(dados.registrado_por, 'registrado_por')];
     let medId;
     if (existente) {
-      db.prepare(`UPDATE ind_medicoes SET valor=?, meta=?, limite_inferior=?, limite_superior=?, status=?, comentario=?, registrado_por=?
+      db.prepare(`UPDATE ind_medicoes SET valor=?, realizado=?, base=?, meta=?, limite_inferior=?, limite_superior=?, status=?, comentario=?, registrado_por=?
                   WHERE id=?`).run(...args, existente.id);
       medId = existente.id;
     } else {
-      medId = Number(db.prepare(`INSERT INTO ind_medicoes (valor, meta, limite_inferior, limite_superior, status, comentario, registrado_por, indicador_id, periodo)
-                  VALUES (?,?,?,?,?,?,?,?,?)`).run(...args, indicadorId, periodo).lastInsertRowid);
+      medId = Number(db.prepare(`INSERT INTO ind_medicoes (valor, realizado, base, meta, limite_inferior, limite_superior, status, comentario, registrado_por, indicador_id, periodo)
+                  VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(...args, indicadorId, periodo).lastInsertRowid);
     }
-    audit('medicao', medId, existente ? 'atualizar' : 'criar', { indicadorId, periodo, valor, status });
+    audit('medicao', medId, existente ? 'atualizar' : 'criar', { indicadorId, periodo, valor, realizado, base, status });
     const med = db.prepare('SELECT * FROM ind_medicoes WHERE id=?').get(medId);
     if (status === 'desvio') core.eventos.emit('indicadores.desvio', { indicador: ind, medicao: med });
     if (indBase.codigo) recalcularDependentes(indBase.codigo, periodo);

@@ -21,7 +21,16 @@ function polaridadeDe(v) {
 }
 
 const COLUNAS = ['codigo', 'nome', 'departamento', 'responsavel', 'unidade', 'polaridade', 'meta', 'limite_inferior', 'limite_superior',
-  'frequencia', 'perspectiva', 'objetivo', 'formula', 'fonte', 'descricao', 'ativo', 'justificativa'];
+  'frequencia', 'perspectiva', 'objetivo', 'formula', 'fonte', 'descricao', 'forma_lancamento', 'rotulo_realizado', 'rotulo_base', 'ativo', 'justificativa'];
+const FORMAS = { direto: 'Valor direto', razao: 'Realizado ÷ Base' };
+/** Aceita a chave ou textos comuns ("valor direto", "realizado ÷ base", "razão", "percentual calculado"). */
+function formaDe(v) {
+  const s = sem(v).replace(/[÷/]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  if (['direto', 'valor direto', 'valor', 'manual'].includes(s)) return 'direto';
+  if (['razao', 'realizado base', 'realizado e base', 'percentual calculado', 'calculado', 'numerador denominador'].includes(s)) return 'razao';
+  throw new E.ErroValidacao(`Forma de lançamento não reconhecida: "${v}" (use Valor direto ou Realizado ÷ Base)`);
+}
 const OBRIGATORIAS = ['nome', 'departamento', 'polaridade', 'meta'];
 
 function criarFichasService(db, core, ind) {
@@ -36,6 +45,7 @@ function criarFichasService(db, core, ind) {
       unidade: atual.unidade, formula: atual.formula, fonte_dados: atual.fonte_dados, perspectiva: atual.perspectiva, frequencia: atual.frequencia,
       polaridade: atual.polaridade, meta: atual.meta, limite_inferior: atual.limite_inferior, limite_superior: atual.limite_superior,
       ativo: atual.ativo, tipo: atual.tipo, formula_calculo: atual.formula_calculo, objetivo_id: atual.objetivo_id,
+      forma_lancamento: atual.forma_lancamento, rotulo_realizado: atual.rotulo_realizado, rotulo_base: atual.rotulo_base,
     } : { tipo: 'manual' };
     if (tem('codigo')) d.codigo = String(dados.codigo).trim();
     for (const [col, campo] of [['nome', 'nome'], ['responsavel', 'responsavel'], ['unidade', 'unidade'], ['descricao', 'descricao'], ['formula', 'formula'], ['fonte', 'fonte_dados']]) {
@@ -70,13 +80,16 @@ function criarFichasService(db, core, ind) {
       E.exigir(o, `Objetivo estratégico não encontrado: "${dados.objetivo}"`);
       d.objetivo_id = o.id;
     }
+    if (tem('forma_lancamento')) d.forma_lancamento = formaDe(dados.forma_lancamento);
+    if (tem('rotulo_realizado')) d.rotulo_realizado = String(dados.rotulo_realizado).trim();
+    if (tem('rotulo_base')) d.rotulo_base = String(dados.rotulo_base).trim();
     if (tem('ativo')) d.ativo = !['nao', 'n', '0', 'false', 'inativo'].includes(sem(dados.ativo));
     if (tem('justificativa')) d.justificativa = String(dados.justificativa).trim();
     return d;
   }
 
   const comparaveis = ['codigo', 'nome', 'descricao', 'departamento_id', 'responsavel', 'unidade', 'formula', 'fonte_dados', 'perspectiva', 'frequencia',
-    'polaridade', 'meta', 'limite_inferior', 'limite_superior', 'ativo', 'objetivo_id'];
+    'polaridade', 'meta', 'limite_inferior', 'limite_superior', 'ativo', 'objetivo_id', 'forma_lancamento', 'rotulo_realizado', 'rotulo_base'];
   const igual = (a, b) => (a ?? null) === (b ?? null) || (typeof b === 'boolean' && a === (b ? 1 : 0));
 
   /**
@@ -149,7 +162,7 @@ function criarFichasService(db, core, ind) {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Indicadores', { views: [{ state: 'frozen', ySplit: 1, xSplit: 2 }] });
     const larguras = { codigo: 11, nome: 42, departamento: 24, responsavel: 20, unidade: 9, polaridade: 16, meta: 10, limite_inferior: 15, limite_superior: 15,
-      frequencia: 12, perspectiva: 22, objetivo: 28, formula: 30, fonte: 22, descricao: 40, ativo: 7, justificativa: 30 };
+      frequencia: 12, perspectiva: 22, objetivo: 28, formula: 30, fonte: 22, descricao: 40, forma_lancamento: 17, rotulo_realizado: 30, rotulo_base: 30, ativo: 7, justificativa: 30 };
     ws.columns = COLUNAS.map((c) => ({ header: c, key: c, width: larguras[c] }));
     const persp = ind.listarPerspectivas();
     const nomePersp = Object.fromEntries(persp.map((p) => [p.chave, p.nome]));
@@ -160,7 +173,8 @@ function criarFichasService(db, core, ind) {
       ws.addRow({ codigo: i.codigo || '', nome: i.nome, departamento: i.departamento, responsavel: i.responsavel || '', unidade: i.unidade || '',
         polaridade: POLARIDADES[i.polaridade], meta: i.meta, limite_inferior: i.limite_inferior ?? null, limite_superior: i.limite_superior ?? null,
         frequencia: i.frequencia, perspectiva: i.perspectiva ? nomePersp[i.perspectiva] || i.perspectiva : '', objetivo: i.objetivo_id ? nomeObj[i.objetivo_id] || '' : '',
-        formula: i.formula || '', fonte: i.fonte_dados || '', descricao: i.descricao || '', ativo: i.ativo ? 'sim' : 'não', justificativa: '' });
+        formula: i.formula || '', fonte: i.fonte_dados || '', descricao: i.descricao || '', forma_lancamento: FORMAS[i.forma_lancamento || 'direto'], rotulo_realizado: i.rotulo_realizado || '', rotulo_base: i.rotulo_base || '',
+        ativo: i.ativo ? 'sim' : 'não', justificativa: '' });
     }
     const cab = ws.getRow(1);
     cab.font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -171,7 +185,7 @@ function criarFichasService(db, core, ind) {
     const listas = wb.addWorksheet('Listas');
     const deps = deptos().map((d) => d.nome).sort((a, b) => a.localeCompare(b, 'pt-BR'));
     const cols = { departamento: deps, polaridade: Object.values(POLARIDADES), frequencia: FREQUENCIAS, perspectiva: persp.map((p) => p.nome),
-      objetivo: objs.map((o) => o.nome), ativo: ['sim', 'não'] };
+      objetivo: objs.map((o) => o.nome), forma_lancamento: Object.values(FORMAS), ativo: ['sim', 'não'] };
     Object.entries(cols).forEach(([nome, valores], j) => {
       const col = listas.getColumn(j + 1);
       col.width = 30;
@@ -195,6 +209,7 @@ function criarFichasService(db, core, ind) {
       'Sem código, um indicador com o mesmo nome no mesmo departamento também é atualizado; senão, é criado.',
       'Numa atualização, células vazias mantêm o valor atual. Apague a linha inteira para não mexer em um indicador.',
       'departamento, polaridade, frequência, perspectiva, objetivo e ativo têm listas de valores (aba Listas).',
+      'forma_lancamento: "Realizado ÷ Base" para indicadores em % calculados (ex.: entregas no prazo ÷ entregas previstas) — informe rotulo_realizado e rotulo_base; quem lança digita os dois números e o % é calculado. "Valor direto" (padrão) para lançar o valor pronto.',
       'polaridade: "Maior é melhor" (informe limite_inferior), "Menor é melhor" (informe limite_superior) ou "Dentro da faixa" (informe os limites).',
       'meta e limites aceitam vírgula decimal e "%" (ex.: 95%, 1.234,5).',
       'justificativa: obrigatória para alterar meta, limites ou polaridade de um indicador que já tem medições.',

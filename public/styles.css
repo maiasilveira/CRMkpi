@@ -329,3 +329,10 @@ a.stat.clicavel .ver { position: absolute; right: 12px; bottom: 10px; font-size:
 a.stat.clicavel:hover .ver, a.stat.clicavel:focus-visible .ver { opacity: 1; }
 @media (hover: none) { a.stat.clicavel .ver { opacity: 1; } }
 .lanc-item[hidden] { display: none; }
+/* Lançamento por Realizado ÷ Base: % calculado ao lado dos campos */
+.razao-div { font-size: 18px; color: var(--txt2); align-self: center; padding-top: 18px; }
+.lanc-campo .razao-div { padding-top: 0; }
+.razao-pct { font-weight: 700; font-variant-numeric: tabular-nums; min-width: 84px; align-self: center; padding-top: 18px; color: var(--pri); }
+.lanc-campo .razao-pct { padding-top: 0; }
+.lanc-razao input { width: 110px; }
+@media (max-width: 760px) { .lanc-razao input { width: 90px; } }

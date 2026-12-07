@@ -36,6 +36,9 @@ async function formIndicador(i = {}) {
     <label>Limite superior aceitável<input name="limite_superior" type="number" step="any" value="${esc(i.limite_superior)}"></label>
     <label>Tipo<select name="tipo" id="tipoInd">${opcoes([['manual', 'Lançamento manual / importação / integração'], ['calculado', 'Calculado por fórmula']], i.tipo || 'manual')}</select></label>
     <label class="largo" id="lblFormula">Fórmula<input name="formula_calculo" value="${esc(i.formula_calculo)}" placeholder="Ex.: {COM-01} / {COM-02} * 100"></label>
+    <label id="lblForma">Forma de lançamento<select name="forma_lancamento" id="formaInd">${opcoes([['direto', 'Valor direto'], ['razao', 'Realizado ÷ Base (% calculado)']], i.forma_lancamento || 'direto')}</select></label>
+    <label class="campo-razao">Rótulo do Realizado<input name="rotulo_realizado" value="${esc(i.rotulo_realizado)}" placeholder="Ex.: Entregas no prazo"></label>
+    <label class="campo-razao">Rótulo da Base<input name="rotulo_base" value="${esc(i.rotulo_base)}" placeholder="Ex.: Entregas previstas"></label>
     <label class="largo">Descrição<textarea name="descricao">${esc(i.descricao)}</textarea></label>
     <label>Fórmula descritiva<input name="formula" value="${esc(i.formula)}"></label>
     <label>Fonte dos dados<input name="fonte_dados" value="${esc(i.fonte_dados)}"></label>
@@ -46,8 +49,40 @@ async function formIndicador(i = {}) {
   ${rodape()}</form>`;
 }
 function ligarFormIndicador(corpo) {
-  const sync = () => { $('#lblFormula', corpo).style.display = $('#tipoInd', corpo).value === 'calculado' ? '' : 'none'; };
-  $('#tipoInd', corpo).onchange = sync; sync();
+  const sync = () => {
+    const calculado = $('#tipoInd', corpo).value === 'calculado';
+    $('#lblFormula', corpo).style.display = calculado ? '' : 'none';
+    // Realizado ÷ Base só para indicadores de lançamento manual
+    $('#lblForma', corpo).style.display = calculado ? 'none' : '';
+    const razao = !calculado && $('#formaInd', corpo).value === 'razao';
+    for (const l of $$('.campo-razao', corpo)) l.style.display = razao ? '' : 'none';
+  };
+  $('#tipoInd', corpo).onchange = sync; $('#formaInd', corpo).onchange = sync; sync();
+}
+
+/** Campos de lançamento: Realizado e Base (com % calculado na hora) ou valor direto. */
+function camposLancamento(ind, atual = null, { compacto = false } = {}) {
+  if (ind.forma_lancamento !== 'razao') {
+    return `<label style="min-width:110px">${compacto ? '' : 'Valor'}<input type="number" step="any" inputmode="decimal" name="valor" ${compacto ? '' : 'required'}
+      value="${atual ? atual.valor : ''}" placeholder="${esc(ind.unidade || 'valor')}" aria-label="Valor de ${esc(ind.nome)}"></label>`;
+  }
+  const rr = ind.rotulo_realizado || 'Realizado'; const rb = ind.rotulo_base || 'Base';
+  return `<label style="min-width:120px">${compacto ? '' : esc(rr)}<input type="number" step="any" min="0" inputmode="decimal" name="realizado" data-razao="realizado"
+      value="${atual?.realizado ?? ''}" placeholder="realizado" title="${esc(rr)}" aria-label="${esc(rr)}"></label>
+    <span class="razao-div" aria-hidden="true">÷</span>
+    <label style="min-width:120px">${compacto ? '' : esc(rb)}<input type="number" step="any" min="0" inputmode="decimal" name="base" data-razao="base"
+      value="${atual?.base ?? ''}" placeholder="base" title="${esc(rb)}" aria-label="${esc(rb)}"></label>
+    <output class="razao-pct" aria-live="polite">${atual?.realizado != null && atual?.base ? '= ' + fmt((atual.realizado / atual.base) * 100, 2) + '%' : '= —'}</output>`;
+}
+/** Atualiza o % calculado enquanto se digita Realizado e Base. */
+function ligarCalculoRazao(raiz) {
+  raiz.addEventListener('input', (e) => {
+    if (!e.target.dataset?.razao) return;
+    const box = e.target.closest('.lanc-item, form, .campos-razao') || raiz;
+    const r = Number($('[data-razao=realizado]', box)?.value); const b = Number($('[data-razao=base]', box)?.value);
+    const saida = $('.razao-pct', box);
+    if (saida) saida.textContent = $('[data-razao=realizado]', box).value !== '' && b > 0 ? `= ${fmt((r / b) * 100, 2)}%` : '= —';
+  });
 }
 
 // Ordenação da lista (clicando nos títulos das colunas). Status e tendência seguem a gravidade, não o alfabeto.
@@ -335,17 +370,21 @@ rota('/indicadores/:id', async (el, { id }, q) => {
       ${cep.suficiente ? `<p class="dica">Carta I-MR: média ${fmt(cep.media)}, σ ${fmt(cep.sigma)}. Sinais: ponto fora de ±3σ, 8 pontos seguidos do mesmo lado da média ou 6 em tendência.</p>` : '<p class="dica">São necessárias ao menos 5 medições para a carta de controle.</p>'}</div>
     <div class="card"><h2>Medições</h2>
       ${editavel && ind.tipo !== 'calculado' ? `<form id="fMed" class="filtros"><label style="min-width:130px">Período<input type="month" name="periodo" value="${proximo}" required></label>
-        <label style="min-width:110px">Valor<input type="number" step="any" name="valor" required></label>
-        <label style="flex:1">Comentário<input name="comentario"></label><button class="btn pri">Registrar</button></form>` : ''}
+        ${camposLancamento(ind)}
+        <label style="flex:1">Comentário<input name="comentario"></label><button class="btn pri">Registrar</button></form>
+        ${ind.forma_lancamento === 'razao' ? `<p class="dica" style="margin-top:-4px">O % é calculado automaticamente: ${esc(ind.rotulo_realizado || 'Realizado')} ÷ ${esc(ind.rotulo_base || 'Base')} × 100.</p>` : ''}` : ''}
       ${ind.tipo === 'calculado' ? '<p class="dica">Valores calculados automaticamente a partir da fórmula.</p>' : ''}
-      <div class="tabela-wrap"><table><thead><tr><th>Período</th><th class="num">Valor</th><th class="num">Meta</th><th>Status</th><th>Comentário</th><th></th></tr></thead><tbody>
-      ${[...meds].reverse().map((m) => `<tr><td>${mesBR(m.periodo)}</td><td class="num">${fmt(m.valor)}</td><td class="num">${fmt(m.meta)}</td><td>${selo(m.status)}</td><td class="muted">${esc(m.comentario || '')}</td>
+      <div class="tabela-wrap"><table><thead><tr><th>Período</th><th class="num">Valor</th>${meds.some((m) => m.base != null) ? `<th class="num">${esc(ind.rotulo_realizado || 'Realizado')} / ${esc(ind.rotulo_base || 'Base')}</th>` : ''}<th class="num">Meta</th><th>Status</th><th>Comentário</th><th></th></tr></thead><tbody>
+      ${[...meds].reverse().map((m) => `<tr><td>${mesBR(m.periodo)}</td><td class="num">${fmt(m.valor)}</td>${meds.some((x) => x.base != null) ? `<td class="num muted">${m.base != null ? `${fmt(m.realizado)} / ${fmt(m.base)}` : '—'}</td>` : ''}<td class="num">${fmt(m.meta)}</td><td>${selo(m.status)}</td><td class="muted">${esc(m.comentario || '')}</td>
         <td class="linha-acoes">${editavel && m.status !== 'atingido' ? `<button class="btn peq ${m.analise_pendente ? 'pri' : ''}" data-analisar="${m.id}">${m.analise_pendente ? 'Analisar desvio' : 'Nova análise'}</button>` : ''}${editavel && ind.tipo !== 'calculado' ? `<button class="btn peq perigo" data-del-med="${m.id}" aria-label="Excluir medição">✕</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="vazio">Nenhuma medição</td></tr>'}
       </tbody></table></div></div>`;
     $('#verCep', alvo).onchange = (e) => { $('#graf', alvo).innerHTML = grafico(ind, meds, e.target.checked ? cep : null); };
+    if ($('#fMed', alvo)) ligarCalculoRazao($('#fMed', alvo));
     if ($('#fMed', alvo)) $('#fMed', alvo).addEventListener('submit', tentar(async (e) => {
       e.preventDefault();
-      const r = await api(`/indicadores/${id}/medicoes`, { metodo: 'POST', corpo: dadosForm(e.target) });
+      const d = dadosForm(e.target);
+      if (ind.forma_lancamento === 'razao' && (d.realizado === '' || d.base === '')) { toast(`Informe ${ind.rotulo_realizado || 'o Realizado'} e ${ind.rotulo_base || 'a Base'}`, true); return; }
+      const r = await api(`/indicadores/${id}/medicoes`, { metodo: 'POST', corpo: d });
       await render();
       if (r.exige_analise) { toast('Desvio detectado — registre a análise de causa', true); abrirAnalise(r); } else toast(`Medição registrada: ${rot(r.status)}`);
     }));

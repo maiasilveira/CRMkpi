@@ -187,7 +187,7 @@ test('modelo de importação com código e nome dos indicadores; linhas sem valo
   // CSV: só indicadores com código e não calculados; colunas de identificação + período pedido
   const modeloCsv = (await req('GET', '/indicadores/importar/modelo?formato=csv&periodo=2026-05')).body;
   const linhasCsv = modeloCsv.replace(/^﻿/, '').trim().split(/\r\n/);
-  assert.equal(linhasCsv[0], 'codigo;indicador;departamento;unidade;meta;periodo;valor;comentario');
+  assert.equal(linhasCsv[0], 'codigo;indicador;departamento;unidade;meta;periodo;valor;realizado;base;comentario;como_lancar');
   assert.deepEqual(linhasCsv.slice(1).map((l) => l.split(';')[0]), ['COM-01', 'COM-02', 'FIN-01']);
   assert.ok(linhasCsv.some((l) => l.startsWith('COM-02;"Conversão; propostas";Comercial;%;30;2026-05;;')), 'nome com ; vem entre aspas');
 
@@ -206,7 +206,7 @@ test('modelo de importação com código e nome dos indicadores; linhas sem valo
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(rx.body);
   const ws = wb.getWorksheet('Medições');
-  assert.deepEqual(ws.getRow(1).values.slice(1), ['codigo', 'indicador', 'departamento', 'unidade', 'meta', 'periodo', 'valor', 'comentario']);
+  assert.deepEqual(ws.getRow(1).values.slice(1), ['codigo', 'indicador', 'departamento', 'unidade', 'meta', 'periodo', 'valor', 'realizado', 'base', 'comentario', 'como_lancar']);
   assert.deepEqual([ws.getCell('A2').value, ws.getCell('B2').value, ws.getCell('F2').value], ['COM-01', 'Receita líquida', '2026-06']);
   assert.equal(ws.getCell('F2').numFmt, '@');
   assert.ok(wb.getWorksheet('Instruções'));
@@ -304,6 +304,61 @@ test('importação em lote das fichas de indicadores (criar, atualizar, validar)
   assert.match(rg.linhas[1].erro, /permissão/i);
   const c = await entrarComo('c@x.com', 'senha-colab-1');
   assert.equal((await c('POST', '/indicadores/fichas/importar?nome=f.csv', Buffer.from(csv), { headers: { 'Content-Type': 'application/octet-stream' } })).status, 403);
+});
+
+test('lançamento por Realizado ÷ Base: % calculado na medição, na importação e na ficha', async (t) => {
+  const { req, novo } = await base(t);
+  const i = await novo({ codigo: 'ENT', nome: 'Entregas no prazo', meta: 90, limite_inferior: 80, unidade: '%',
+    forma_lancamento: 'razao', rotulo_realizado: 'Entregas no prazo', rotulo_base: 'Entregas previstas' });
+  assert.deepEqual([i.forma_lancamento, i.rotulo_realizado, i.rotulo_base], ['razao', 'Entregas no prazo', 'Entregas previstas']);
+
+  // Medição: 18 de 20 = 90% (atingido); os dois números ficam gravados
+  let m = (await req('POST', `/indicadores/${i.id}/medicoes`, { periodo: '2026-01', realizado: 18, base: 20 })).body;
+  assert.deepEqual([m.valor, m.realizado, m.base, m.status], [90, 18, 20, 'atingido']);
+  m = (await req('POST', `/indicadores/${i.id}/medicoes`, { periodo: '2026-02', realizado: 2, base: 3 })).body;
+  assert.equal(m.valor, 66.6667, '% com 4 casas');
+  assert.equal(m.status, 'desvio');
+  // Validações
+  assert.equal((await req('POST', `/indicadores/${i.id}/medicoes`, { periodo: '2026-03', realizado: 5, base: 0 })).status, 400, 'base zero');
+  assert.equal((await req('POST', `/indicadores/${i.id}/medicoes`, { periodo: '2026-03', realizado: 5 })).status, 400, 'falta a base');
+  assert.equal((await req('POST', `/indicadores/${i.id}/medicoes`, { periodo: '2026-03', realizado: -1, base: 10 })).status, 400, 'negativo');
+  // Ainda aceita o % direto (sem realizado/base)
+  m = (await req('POST', `/indicadores/${i.id}/medicoes`, { periodo: '2026-03', valor: 85 })).body;
+  assert.deepEqual([m.valor, m.realizado, m.base, m.status], [85, null, null, 'atencao']);
+
+  // Ficha: voltar para "direto" limpa os rótulos; indicador calculado nunca é "razão"
+  const d = (await req('PUT', `/indicadores/${i.id}`, { ...i, forma_lancamento: 'direto' })).body;
+  assert.deepEqual([d.forma_lancamento, d.rotulo_realizado], ['direto', null]);
+  await req('PUT', `/indicadores/${i.id}`, { ...i });
+  const calc = await novo({ codigo: 'C1', nome: 'Calc', meta: 1, tipo: 'calculado', formula_calculo: '{ENT} * 1', forma_lancamento: 'razao' });
+  assert.equal(calc.forma_lancamento, 'direto');
+
+  // Importação de medições: realizado/base ou valor, na mesma planilha; cabeçalho sem "valor" também vale
+  await novo({ codigo: 'DIR', nome: 'Direto', meta: 10 });
+  const csv = 'codigo;periodo;valor;realizado;base\nENT;2026-04;;45;50\nDIR;2026-04;12;;\nENT;2026-05;;3;0\nENT;2026-06;;;\n';
+  const enviar = (txt) => req('POST', '/indicadores/importar?nome=m.csv', Buffer.from(txt), { headers: { 'Content-Type': 'application/octet-stream' } }).then((r) => r.body);
+  let r = await enviar(csv);
+  assert.deepEqual([r.importadas, r.erros, r.ignoradas], [2, 1, 1]);
+  assert.deepEqual([r.linhas[0].valor, r.linhas[0].realizado, r.linhas[0].base], [90, 45, 50]);
+  assert.match(r.linhas.find((l) => !l.ok).erro, /Base deve ser maior que zero/);
+  r = await enviar('codigo;periodo;realizado;base\nENT;2026-07;9;10\n');
+  assert.equal(r.importadas, 1);
+  const meds = (await req('GET', `/indicadores/${i.id}/medicoes`)).body;
+  assert.deepEqual(meds.find((x) => x.periodo === '2026-07').realizado, 9);
+
+  // Modelo de medições orienta como lançar
+  const modelo = (await req('GET', '/indicadores/importar/modelo?formato=csv&periodo=2026-08')).body.replace(/^﻿/, '').trim().split(/\r\n/);
+  // (o texto tem ";" e por isso vai entre aspas no CSV)
+  assert.ok(modelo.find((l) => l.startsWith('ENT;')).endsWith('"realizado = Entregas no prazo; base = Entregas previstas (ou o % em valor)"'));
+  assert.ok(modelo.find((l) => l.startsWith('DIR;')).endsWith(';valor'));
+
+  // Importação de fichas: forma e rótulos por planilha
+  const f = (await req('POST', '/indicadores/fichas/importar?nome=f.csv',
+    Buffer.from('codigo;forma_lancamento;rotulo_realizado;rotulo_base\nDIR;Realizado ÷ Base;Chamados no SLA;Chamados encerrados\n'),
+    { headers: { 'Content-Type': 'application/octet-stream' } })).body;
+  assert.deepEqual([f.atualizados, f.erros], [1, 0]);
+  const dir = (await req('GET', '/indicadores')).body.find((x) => x.codigo === 'DIR');
+  assert.deepEqual([dir.forma_lancamento, dir.rotulo_realizado, dir.rotulo_base], ['razao', 'Chamados no SLA', 'Chamados encerrados']);
 });
 
 test('integração HTTP/JSON coleta o valor do indicador', async (t) => {

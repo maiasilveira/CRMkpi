@@ -133,9 +133,10 @@ rota('/lancar', async (el, _, q) => {
     <form id="fLanc" class="card lancamentos">${lista.map((i, k) => {
     const atual = meds[k].find((m) => m.periodo === periodo);
     const situacao = !atual ? 'pendente' : atual.status === 'desvio' ? 'desvio lancado' : 'lancado';
-    return `<div class="lanc-item" data-depto="${i.departamento_id}" data-resp="${esc(i.responsavel || '')}" data-sit="${situacao}" data-texto="${esc(normal(`${i.codigo || ''} ${i.nome}`))}">
-      <div><b>${esc(i.codigo ? i.codigo + ' · ' : '')}${esc(i.nome)}</b><div class="muted" style="font-size:12px">${esc(i.departamento)}${i.responsavel ? ' · ' + esc(i.responsavel) : ''} · ${esc(faixaTexto(i))}</div></div>
-      <div class="lanc-campo"><input type="number" step="any" inputmode="decimal" name="${i.id}" value="${atual ? atual.valor : ''}" aria-label="Valor de ${esc(i.nome)}" placeholder="${esc(i.unidade || 'valor')}">
+    return `<div class="lanc-item" data-id="${i.id}" data-depto="${i.departamento_id}" data-resp="${esc(i.responsavel || '')}" data-sit="${situacao}" data-texto="${esc(normal(`${i.codigo || ''} ${i.nome}`))}">
+      <div><b>${esc(i.codigo ? i.codigo + ' · ' : '')}${esc(i.nome)}</b><div class="muted" style="font-size:12px">${esc(i.departamento)}${i.responsavel ? ' · ' + esc(i.responsavel) : ''} · ${esc(faixaTexto(i))}</div>
+        ${i.forma_lancamento === 'razao' ? `<div class="muted" style="font-size:12px">${esc(i.rotulo_realizado || 'Realizado')} ÷ ${esc(i.rotulo_base || 'Base')} × 100</div>` : ''}</div>
+      <div class="lanc-campo ${i.forma_lancamento === 'razao' ? 'lanc-razao' : ''}">${camposLancamento(i, atual, { compacto: true })}
       ${atual ? selo(atual.status) : selo('pendente', 'Pendente')}</div></div>`;
   }).join('') || vazio('Nenhum indicador disponível para lançamento')}
     <div class="vazio" id="semResultado" hidden>Nenhum indicador corresponde aos filtros.</div>
@@ -162,18 +163,30 @@ rota('/lancar', async (el, _, q) => {
   $('#limpar', el).onclick = () => { for (const c of $$('[name]', fFiltro)) c.value = ''; filtrar(); };
   filtrar();
   $('#per', el).onchange = (e) => irPara('#/lancar?' + qs({ ...dadosForm(fFiltro), periodo: e.target.value }));
+  ligarCalculoRazao($('#fLanc', el));
   $('#fLanc', el).addEventListener('submit', tentar(async (e) => {
     e.preventDefault();
-    const d = dadosForm(e.target);
-    let n = 0; let desvios = 0;
-    for (const [id, v] of Object.entries(d)) {
-      if (v === '') continue;
-      const anterior = meds[lista.findIndex((i) => String(i.id) === id)].find((m) => m.periodo === periodo);
-      if (anterior && Number(anterior.valor) === Number(v)) continue;
-      const r = await api(`/indicadores/${id}/medicoes`, { metodo: 'POST', corpo: { periodo, valor: v } });
-      n++; if (r.exige_analise) desvios++;
+    let n = 0; let desvios = 0; const incompletos = [];
+    for (const item of $$('.lanc-item', e.target)) {
+      const k = lista.findIndex((i) => String(i.id) === item.dataset.id);
+      const ind = lista[k];
+      const anterior = meds[k].find((m) => m.periodo === periodo);
+      let corpo;
+      if (ind.forma_lancamento === 'razao') {
+        const r = $('[name=realizado]', item).value; const b = $('[name=base]', item).value;
+        if (r === '' && b === '') continue;
+        if (r === '' || b === '') { incompletos.push(ind.codigo || ind.nome); continue; }
+        if (anterior && Number(anterior.realizado) === Number(r) && Number(anterior.base) === Number(b)) continue;
+        corpo = { periodo, realizado: r, base: b };
+      } else {
+        const v = $('[name=valor]', item).value;
+        if (v === '' || (anterior && Number(anterior.valor) === Number(v))) continue;
+        corpo = { periodo, valor: v };
+      }
+      const res = await api(`/indicadores/${ind.id}/medicoes`, { metodo: 'POST', corpo });
+      n++; if (res.exige_analise) desvios++;
     }
-    toast(`${n} lançamento(s) salvo(s)${desvios ? ` — ${desvios} desvio(s) exigem análise` : ''}`, desvios > 0);
+    toast(`${n} lançamento(s) salvo(s)${desvios ? ` — ${desvios} desvio(s) exigem análise` : ''}${incompletos.length ? ` — incompletos (falta realizado ou base): ${incompletos.join(', ')}` : ''}`, desvios > 0 || incompletos.length > 0);
     render();
   }));
 });

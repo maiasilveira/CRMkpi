@@ -128,6 +128,14 @@ const PASSOS = [
       );
     `);
   },
+  // v3 — lançamento por Realizado ÷ Base (percentual calculado automaticamente)
+  (db) => {
+    addColuna(db, 'ind_indicadores', 'forma_lancamento', "TEXT NOT NULL DEFAULT 'direto'"); // direto | razao
+    addColuna(db, 'ind_indicadores', 'rotulo_realizado', 'TEXT');                       // ex.: Entregas no prazo
+    addColuna(db, 'ind_indicadores', 'rotulo_base', 'TEXT');                            // ex.: Entregas previstas
+    addColuna(db, 'ind_medicoes', 'realizado', 'REAL');
+    addColuna(db, 'ind_medicoes', 'base', 'REAL');
+  },
 ];
 
 module.exports = function migrarIndicadores(db) {
