@@ -439,21 +439,50 @@ rota('/importar', async (el) => {
     <p>Envie uma planilha <b>.xlsx</b> ou <b>.csv</b> (separador ; ou ,) com as colunas <code>codigo</code>, <code>periodo</code> e <code>valor</code> — ou <code>realizado</code> e <code>base</code>
     nos indicadores "Realizado ÷ Base", em que o % é calculado — e, opcionalmente, <code>comentario</code>. Períodos aceitos: <code>2026-03</code>, <code>03/2026</code> ou uma data. Valores podem usar vírgula decimal.</p>
     <p class="dica">O modelo já vem com os indicadores que você pode lançar e o período escolhido; a coluna <code>como_lancar</code> diz o que preencher em cada linha
-      (<code>valor</code>, ou <code>realizado</code> e <code>base</code>). Linhas em branco são ignoradas. Filtre por responsável ou área para gerar a planilha de cada pessoa. Prefira o modelo Excel: no CSV, o Excel pode transformar o período em data.</p>
+      (<code>valor</code>, ou <code>realizado</code> e <code>base</code>). Cada linha traz o responsável, a área, a gerência e a diretoria do indicador. Linhas em branco são ignoradas.
+      Filtre por diretoria, gerência, área ou responsável para gerar a planilha de cada pessoa. Prefira o modelo Excel: no CSV, o Excel pode transformar o período em data.</p>
     <form class="filtros" id="fModelo" onsubmit="return false"><label>Período do modelo<input type="month" id="perModelo" name="periodo"></label>
-      <label>Responsável<select name="responsavel">${await responsavelOpcoes('')}</select></label>
-      <label>Área<select name="departamento_id">${deptoOpcoesEditaveis('', 'Todas')}</select></label>
+      <label>Diretoria<select id="mDir"></select></label>
+      <label>Gerência<select id="mGer"></select></label>
+      <label>Área<select id="mArea"></select></label>
+      <label>Responsável<select id="mResp"></select></label>
+      <span class="muted" id="mQtd" style="align-self:center"></span>
       <a class="btn peq" id="modeloXlsx">Baixar modelo Excel (.xlsx)</a><a class="btn peq" id="modeloCsv">Baixar modelo CSV</a></form>
     <form id="fImp" class="filtros" style="margin-top:12px"><label style="flex:1">Arquivo<input type="file" name="arquivo" accept=".csv,.xlsx" required></label>
     <button type="button" class="btn" id="simular">Validar (simulação)</button><button class="btn pri">Importar</button></form><div id="resultado"></div></div>`;
   const hoje = new Date(); const ant = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
   $('#perModelo', el).value = `${ant.getFullYear()}-${String(ant.getMonth() + 1).padStart(2, '0')}`;
-  const linksModelo = () => {
-    const f = dadosForm($('#fModelo', el)); // período, responsável e área
+  // Filtros em cascata pela estrutura: Diretoria → Gerência → Área, e responsáveis do recorte escolhido
+  const deps = estado.departamentos;
+  const porId = new Map(deps.map((d) => [d.id, d]));
+  const acima = (id) => { const r = []; for (let d = porId.get(id), n = 0; d && n < 20; d = porId.get(d.pai_id), n++) r.push(d.id); return r; };
+  const sob = (id, raiz) => !raiz || acima(id).includes(raiz);
+  const lancaveis = (await api('/indicadores')).filter((i) => i.codigo && i.tipo !== 'calculado' && podeEditarDepto(i.departamento_id));
+  const comInd = (id) => lancaveis.some((i) => sob(i.departamento_id, id)); // só áreas com indicadores a lançar
+  const sel = (id) => $('#' + id, el);
+  const preencher = (id, itens, vazioTxt) => {
+    const atual = sel(id).value;
+    sel(id).innerHTML = opcoes(itens, itens.some(([v]) => String(v) === atual) ? atual : '', vazioTxt);
+  };
+  const ordNome = (a, b) => a.nome.localeCompare(b.nome, 'pt-BR');
+  const atualizarModelo = () => {
+    const dir = +sel('mDir').value || null;
+    preencher('mGer', deps.filter((d) => d.tipo === 'gerencia' && sob(d.id, dir) && comInd(d.id)).sort(ordNome).map((d) => [d.id, d.nome]), 'Todas');
+    const ger = +sel('mGer').value || null;
+    preencher('mArea', deps.filter((d) => !['empresa', 'diretoria', 'gerencia'].includes(d.tipo) && sob(d.id, ger || dir) && comInd(d.id)).sort(ordNome)
+      .map((d) => [d.id, d.nome]), 'Todas');
+    const area = +sel('mArea').value || ger || dir || null;
+    const recorte = lancaveis.filter((i) => sob(i.departamento_id, area));
+    preencher('mResp', [...new Set(recorte.map((i) => i.responsavel).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR')).map((n) => [n, n]), 'Todos');
+    const resp = sel('mResp').value;
+    const qtd = resp ? recorte.filter((i) => i.responsavel === resp).length : recorte.length;
+    sel('mQtd').textContent = `${qtd} indicador${qtd === 1 ? '' : 'es'}`;
+    const f = { periodo: $('#perModelo', el).value, departamento_id: area || '', responsavel: resp };
     $('#modeloXlsx', el).href = '/api/indicadores/importar/modelo?' + qs({ formato: 'xlsx', ...f });
     $('#modeloCsv', el).href = '/api/indicadores/importar/modelo?' + qs({ formato: 'csv', ...f });
   };
-  linksModelo(); $('#fModelo', el).addEventListener('change', linksModelo);
+  preencher('mDir', deps.filter((d) => d.tipo === 'diretoria' && comInd(d.id)).sort(ordNome).map((d) => [d.id, d.nome]), 'Todas');
+  atualizarModelo(); $('#fModelo', el).addEventListener('change', atualizarModelo);
   const enviar = tentar(async (simular) => {
     const f = $('[name=arquivo]', $('#fImp', el)).files[0]; if (!f) { toast('Escolha um arquivo', true); return; }
     const r = await enviarArquivo('/indicadores/importar', f, simular ? { simular: 1 } : {});

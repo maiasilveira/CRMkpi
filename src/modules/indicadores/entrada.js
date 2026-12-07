@@ -78,10 +78,23 @@ function criarEntradaService(db, core, ind) {
     const area = departamento_id ? Number(departamento_id) : null;
     const areas = area ? core.descendentes(area) : null;
     const lista = codigos ? new Set(codigos) : null;
+    // Hierarquia de cada área (a própria área e as acima dela): gerência e diretoria a que pertence
+    const deps = new Map(db.prepare('SELECT id, nome, tipo, pai_id FROM departamentos').all().map((d) => [d.id, d]));
+    const hierarquia = (id) => {
+      const h = { gerencia: '', diretoria: '' };
+      for (let d = deps.get(id), n = 0; d && n < 20; d = deps.get(d.pai_id), n++) {
+        if (d.tipo === 'gerencia' && !h.gerencia) h.gerencia = d.nome;
+        if (d.tipo === 'diretoria' && !h.diretoria) h.diretoria = d.nome;
+      }
+      return h;
+    };
+    const cmp = (a, b) => String(a || '').localeCompare(String(b || ''), 'pt-BR', { numeric: true });
     const inds = ind.listar({ responsavel: lista ? undefined : responsavel || undefined })
       .filter((i) => i.codigo && i.tipo !== 'calculado' && core.podeEditar(i.departamento_id) && (!areas || areas.includes(i.departamento_id))
         && (!lista || lista.has(i.codigo)))
-      .sort((a, b) => a.departamento.localeCompare(b.departamento, 'pt-BR') || a.codigo.localeCompare(b.codigo, 'pt-BR', { numeric: true }));
+      .map((i) => ({ ...i, ...hierarquia(i.departamento_id) }))
+      // Ordem da estrutura: diretoria → gerência → área → código
+      .sort((a, b) => cmp(a.diretoria, b.diretoria) || cmp(a.gerencia, b.gerencia) || cmp(a.departamento, b.departamento) || cmp(a.codigo, b.codigo));
     // Indicadores "Realizado ÷ Base": preencher realizado e base (o % é calculado); os demais: preencher valor
     const comoLancar = (i) => (i.forma_lancamento === 'razao'
       ? `realizado = ${i.rotulo_realizado || 'Realizado'}; base = ${i.rotulo_base || 'Base'} (ou o % em valor)` : 'valor');
@@ -89,8 +102,15 @@ function criarEntradaService(db, core, ind) {
     const slug = (t) => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
     const sufixo = [responsavel && slug(responsavel), area && slug(db.prepare('SELECT COALESCE(sigla, nome) n FROM departamentos WHERE id=?').get(area)?.n || '')]
       .filter(Boolean).map((s) => '-' + s).join('');
-    const colunas = ['codigo', 'indicador', 'departamento', 'unidade', 'meta', 'periodo', 'valor', 'realizado', 'base', 'comentario', 'como_lancar'];
-    const linhas = inds.map((i) => [i.codigo, i.nome, i.departamento, i.unidade || '', i.meta, per, null, null, null, '', comoLancar(i)]);
+    // Colunas de identificação (ignoradas na importação) + colunas a preencher
+    const defs = [
+      ['codigo', 12], ['indicador', 46], ['responsavel', 22], ['departamento', 30], ['gerencia', 30], ['diretoria', 30],
+      ['unidade', 10], ['meta', 10], ['periodo', 10], ['valor', 12], ['realizado', 12], ['base', 12], ['comentario', 36], ['como_lancar', 60],
+    ];
+    const colunas = defs.map(([k]) => k);
+    const col = Object.fromEntries(colunas.map((k, n) => [k, n + 1]));
+    const linhas = inds.map((i) => [i.codigo, i.nome, i.responsavel || '', i.departamento, i.gerencia, i.diretoria,
+      i.unidade || '', i.meta, per, null, null, null, '', comoLancar(i)]);
     if (formato === 'csv') {
       const esc = (v) => { const s = v === null || v === undefined ? '' : String(v); return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
       const num = (v) => (typeof v === 'number' ? String(v).replace('.', ',') : v);
@@ -100,24 +120,22 @@ function criarEntradaService(db, core, ind) {
     const ExcelJS = require('exceljs');
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Medições', { views: [{ state: 'frozen', ySplit: 1, xSplit: 2 }] });
-    ws.columns = [
-      { header: 'codigo', key: 'codigo', width: 12 }, { header: 'indicador', key: 'indicador', width: 46 },
-      { header: 'departamento', key: 'departamento', width: 26 }, { header: 'unidade', key: 'unidade', width: 10 },
-      { header: 'meta', key: 'meta', width: 10 }, { header: 'periodo', key: 'periodo', width: 10, style: { numFmt: '@' } },
-      { header: 'valor', key: 'valor', width: 12 }, { header: 'realizado', key: 'realizado', width: 12 }, { header: 'base', key: 'base', width: 12 },
-      { header: 'comentario', key: 'comentario', width: 36 }, { header: 'como_lancar', key: 'como_lancar', width: 60 },
-    ];
+    ws.columns = defs.map(([k, width]) => ({ header: k, key: k, width, ...(k === 'periodo' ? { style: { numFmt: '@' } } : {}) }));
     for (const l of linhas) ws.addRow(l);
     const cab = ws.getRow(1);
     cab.font = { bold: true, color: { argb: 'FFFFFFFF' } };
     cab.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2F5BD3' } };
+    // Filtro do Excel no cabeçalho: permite filtrar por responsável, área, gerência e diretoria
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(1, linhas.length + 1), column: colunas.length } };
     // Colunas de orientação em cinza; colunas a preencher em amarelo claro.
+    const orientacao = ['indicador', 'responsavel', 'departamento', 'gerencia', 'diretoria', 'unidade', 'meta', 'como_lancar'].map((k) => col[k]);
     for (let r = 2; r <= linhas.length + 1; r++) {
-      for (const c of [2, 3, 4, 5, 11]) ws.getCell(r, c).font = { color: { argb: 'FF666666' } };
+      for (const c of orientacao) ws.getCell(r, c).font = { color: { argb: 'FF666666' } };
       // Destaca o que preencher: realizado e base (indicadores Realizado ÷ Base) ou valor (demais)
-      const razao = String(ws.getCell(r, 11).value).startsWith('realizado');
-      for (const c of razao ? [8, 9, 10] : [7, 10]) ws.getCell(r, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF8DC' } };
-      ws.getCell(r, 6).numFmt = '@';
+      const razao = String(ws.getCell(r, col.como_lancar).value).startsWith('realizado');
+      const preencher = razao ? ['realizado', 'base', 'comentario'] : ['valor', 'comentario'];
+      for (const k of preencher) ws.getCell(r, col[k]).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF8DC' } };
+      ws.getCell(r, col.periodo).numFmt = '@';
     }
     const ajuda = wb.addWorksheet('Instruções');
     ajuda.getColumn(1).width = 110;
@@ -127,7 +145,7 @@ function criarEntradaService(db, core, ind) {
       '   Indicadores "Realizado ÷ Base" (veja a coluna como_lancar): preencha "realizado" e "base" — o % é calculado (realizado ÷ base × 100). Se preferir, informe só o % em "valor".',
       '2. Confira a coluna "periodo" (formato AAAA-MM). Para lançar outro mês, altere o período na linha.',
       '3. "comentario" é opcional.',
-      '4. As colunas indicador, departamento, unidade e meta são apenas para identificação: não altere a coluna "codigo".',
+      '4. As colunas indicador, responsavel, departamento, gerencia, diretoria, unidade e meta são apenas para identificação (use as setas do cabeçalho para filtrar): não altere a coluna "codigo".',
       '5. No sistema: Importar medições → escolha este arquivo → "Validar (simulação)" → "Importar".',
       `Gerado em ${new Date().toLocaleString('pt-BR')} com ${linhas.length} indicador(es) que você pode lançar.`,
     ].forEach((t, i) => { const c = ajuda.getCell(i + 1, 1); c.value = t; if (!i) c.font = { bold: true, size: 13 }; });

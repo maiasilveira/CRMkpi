@@ -187,12 +187,12 @@ test('modelo de importação com código e nome dos indicadores; linhas sem valo
   // CSV: só indicadores com código e não calculados; colunas de identificação + período pedido
   const modeloCsv = (await req('GET', '/indicadores/importar/modelo?formato=csv&periodo=2026-05')).body;
   const linhasCsv = modeloCsv.replace(/^﻿/, '').trim().split(/\r\n/);
-  assert.equal(linhasCsv[0], 'codigo;indicador;departamento;unidade;meta;periodo;valor;realizado;base;comentario;como_lancar');
+  assert.equal(linhasCsv[0], 'codigo;indicador;responsavel;departamento;gerencia;diretoria;unidade;meta;periodo;valor;realizado;base;comentario;como_lancar');
   assert.deepEqual(linhasCsv.slice(1).map((l) => l.split(';')[0]), ['COM-01', 'COM-02', 'FIN-01']);
-  assert.ok(linhasCsv.some((l) => l.startsWith('COM-02;"Conversão; propostas";Comercial;%;30;2026-05;;')), 'nome com ; vem entre aspas');
+  assert.ok(linhasCsv.some((l) => l.startsWith('COM-02;"Conversão; propostas";;Comercial;;;%;30;2026-05;;')), 'nome com ; vem entre aspas');
 
   // Preenche só COM-01 e reimporta: 1 importada, demais ignoradas (sem erro)
-  const preenchido = modeloCsv.replace('COM-01;Receita líquida;Comercial;R$ mil;1200;2026-05;;', 'COM-01;Receita líquida;Comercial;R$ mil;1200;2026-05;1250,5;');
+  const preenchido = modeloCsv.replace('COM-01;Receita líquida;;Comercial;;;R$ mil;1200;2026-05;;', 'COM-01;Receita líquida;;Comercial;;;R$ mil;1200;2026-05;1250,5;');
   const imp = await importar('m.csv', Buffer.from(preenchido));
   assert.equal(imp.importadas, 1);
   assert.equal(imp.erros, 0);
@@ -206,11 +206,11 @@ test('modelo de importação com código e nome dos indicadores; linhas sem valo
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(rx.body);
   const ws = wb.getWorksheet('Medições');
-  assert.deepEqual(ws.getRow(1).values.slice(1), ['codigo', 'indicador', 'departamento', 'unidade', 'meta', 'periodo', 'valor', 'realizado', 'base', 'comentario', 'como_lancar']);
-  assert.deepEqual([ws.getCell('A2').value, ws.getCell('B2').value, ws.getCell('F2').value], ['COM-01', 'Receita líquida', '2026-06']);
-  assert.equal(ws.getCell('F2').numFmt, '@');
+  assert.deepEqual(ws.getRow(1).values.slice(1), ['codigo', 'indicador', 'responsavel', 'departamento', 'gerencia', 'diretoria', 'unidade', 'meta', 'periodo', 'valor', 'realizado', 'base', 'comentario', 'como_lancar']);
+  assert.deepEqual([ws.getCell('A2').value, ws.getCell('B2').value, ws.getCell('I2').value], ['COM-01', 'Receita líquida', '2026-06']);
+  assert.equal(ws.getCell('I2').numFmt, '@');
   assert.ok(wb.getWorksheet('Instruções'));
-  ws.getCell('G3').value = 31.5; // COM-02
+  ws.getCell('J3').value = 31.5; // COM-02
   const impX = await importar('m.xlsx', Buffer.from(await wb.xlsx.writeBuffer()));
   assert.deepEqual([impX.importadas, impX.erros, impX.ignoradas], [1, 0, 2]);
   assert.equal(impX.linhas.find((l) => !l.ignorada).periodo, '2026-06');
@@ -231,6 +231,19 @@ test('modelo de importação com código e nome dos indicadores; linhas sem valo
   const rArq = await req('GET', '/indicadores/importar/modelo?periodo=2026-05&responsavel=Ana%20Souza', undefined, { binario: true });
   assert.match(rArq.headers.get('content-disposition'), /modelo-medicoes-2026-05-ana-souza\.xlsx/);
   assert.equal((await req('GET', '/indicadores/importar/modelo?periodo=abc')).status, 400);
+
+  // Hierarquia: cada linha traz responsável, área, gerência e diretoria; filtrar pela diretoria inclui as áreas abaixo
+  const dir = (await req('POST', '/departamentos', { nome: 'Dir. Operações', tipo: 'diretoria' })).body;
+  const ger = (await req('POST', '/departamentos', { nome: 'Ger. Tráfego', tipo: 'gerencia', pai_id: dir.id })).body;
+  const coo = (await req('POST', '/departamentos', { nome: 'Coord. CCO', tipo: 'coordenacao', pai_id: ger.id })).body;
+  await req('POST', '/indicadores', { departamento_id: coo.id, polaridade: 'maior_melhor', codigo: 'CCO-01', nome: 'Despacho', meta: 90, responsavel: 'Bia' });
+  await req('POST', '/indicadores', { departamento_id: ger.id, polaridade: 'maior_melhor', codigo: 'TRA-01', nome: 'Fluxo', meta: 1 });
+  const linhasHier = (await req('GET', '/indicadores/importar/modelo?formato=csv&periodo=2026-05')).body.replace(/^﻿/, '').trim().split(/\r\n/);
+  assert.ok(linhasHier.includes('CCO-01;Despacho;Bia;Coord. CCO;Ger. Tráfego;Dir. Operações;;90;2026-05;;;;;valor'));
+  assert.ok(linhasHier.some((l) => l.startsWith('TRA-01;Fluxo;;Ger. Tráfego;Ger. Tráfego;Dir. Operações;')), 'indicador da própria gerência');
+  assert.deepEqual(linhasHier.slice(-2).map((l) => l.split(';')[0]), ['CCO-01', 'TRA-01'], 'ordenado por diretoria, gerência e área');
+  assert.deepEqual(await codigos(`departamento_id=${dir.id}`), ['CCO-01', 'TRA-01']);
+  assert.deepEqual(await codigos(`departamento_id=${ger.id}&responsavel=Bia`), ['CCO-01']);
 });
 
 test('importação em lote das fichas de indicadores (criar, atualizar, validar)', async (t) => {
