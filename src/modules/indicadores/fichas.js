@@ -22,14 +22,17 @@ function polaridadeDe(v) {
 
 const COLUNAS = ['codigo', 'nome', 'departamento', 'responsavel', 'unidade', 'polaridade', 'meta', 'limite_inferior', 'limite_superior',
   'frequencia', 'perspectiva', 'objetivo', 'formula', 'fonte', 'descricao', 'forma_lancamento', 'rotulo_realizado', 'rotulo_base', 'ativo', 'justificativa'];
-const FORMAS = { direto: 'Valor direto', razao: 'Realizado ÷ Base' };
+const formas = require('./formas');
+const FORMAS = Object.fromEntries(Object.entries(formas.FORMAS).map(([k, f]) => [k, f.nome]));
 /** Aceita a chave ou textos comuns ("valor direto", "realizado ÷ base", "razão", "percentual calculado"). */
 function formaDe(v) {
   const s = sem(v).replace(/[÷/]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s) return null;
   if (['direto', 'valor direto', 'valor', 'manual'].includes(s)) return 'direto';
   if (['razao', 'realizado base', 'realizado e base', 'percentual calculado', 'calculado', 'numerador denominador'].includes(s)) return 'razao';
-  throw new E.ErroValidacao(`Forma de lançamento não reconhecida: "${v}" (use Valor direto ou Realizado ÷ Base)`);
+  if (s.startsWith('variacao')) return 'variacao';
+  if (s.startsWith('reducao') || s.startsWith('saving') || s.startsWith('economia')) return 'reducao';
+  throw new E.ErroValidacao(`Forma de lançamento não reconhecida: "${v}" (use Valor direto, Realizado ÷ Base, Variação ou Redução)`);
 }
 const OBRIGATORIAS = ['nome', 'departamento', 'polaridade', 'meta'];
 
@@ -209,7 +212,7 @@ function criarFichasService(db, core, ind) {
       'Sem código, um indicador com o mesmo nome no mesmo departamento também é atualizado; senão, é criado.',
       'Numa atualização, células vazias mantêm o valor atual. Apague a linha inteira para não mexer em um indicador.',
       'departamento, polaridade, frequência, perspectiva, objetivo e ativo têm listas de valores (aba Listas).',
-      'forma_lancamento: "Realizado ÷ Base" para indicadores em % calculados (ex.: entregas no prazo ÷ entregas previstas) — informe rotulo_realizado e rotulo_base; quem lança digita os dois números e o % é calculado. "Valor direto" (padrão) para lançar o valor pronto.',
+      'forma_lancamento: "Realizado ÷ Base" para indicadores em % calculados (ex.: entregas no prazo ÷ entregas previstas) — informe rotulo_realizado e rotulo_base; quem lança digita os dois números e o % é calculado. "Valor direto" (padrão) para lançar o valor pronto. "Variação" calcula (realizado ÷ base − 1) × 100 (ex.: custo x orçado: 104 ÷ 100 = +4%). "Redução" calcula (1 − realizado ÷ base) × 100 (ex.: saving: contratado 92 ÷ orçado 100 = 8%).',
       'polaridade: "Maior é melhor" (informe limite_inferior), "Menor é melhor" (informe limite_superior) ou "Dentro da faixa" (informe os limites).',
       'meta e limites aceitam vírgula decimal e "%" (ex.: 95%, 1.234,5).',
       'justificativa: obrigatória para alterar meta, limites ou polaridade de um indicador que já tem medições.',

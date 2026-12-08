@@ -37,7 +37,7 @@ test('envio das planilhas: um e-mail por responsável com a planilha dele, sem r
   assert.deepEqual([r.enviados, r.sem_email, r.ja_enviados], [2, 1, 0]);
   const paraSilvio = emails.find((m) => m.to === 'silvio@x.com');
   assert.match(paraSilvio.subject, /novembro\/2026 — 2 indicador/);
-  assert.match(paraSilvio.text, /OPE-001 — Reclamações no prazo \(informe Respostas no prazo e Reclamações; o % é calculado\)/);
+  assert.match(paraSilvio.text, /OPE-001 — Reclamações no prazo \(informe Respostas no prazo e Reclamações; o % é calculado: Respostas no prazo ÷ Reclamações × 100\)/);
   assert.equal(paraSilvio.attachments[0].filename, 'modelo-medicoes-2026-11-silvio.xlsx');
   // A planilha anexa contém exatamente os indicadores do Silvio
   const wb = new ExcelJS.Workbook(); await wb.xlsx.load(paraSilvio.attachments[0].content);

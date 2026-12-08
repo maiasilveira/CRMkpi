@@ -135,8 +135,8 @@ rota('/lancar', async (el, _, q) => {
     const situacao = !atual ? 'pendente' : atual.status === 'desvio' ? 'desvio lancado' : 'lancado';
     return `<div class="lanc-item" data-id="${i.id}" data-depto="${i.departamento_id}" data-resp="${esc(i.responsavel || '')}" data-sit="${situacao}" data-texto="${esc(normal(`${i.codigo || ''} ${i.nome}`))}">
       <div><b>${esc(i.codigo ? i.codigo + ' · ' : '')}${esc(i.nome)}</b><div class="muted" style="font-size:12px">${esc(i.departamento)}${i.responsavel ? ' · ' + esc(i.responsavel) : ''} · ${esc(faixaTexto(i))}</div>
-        ${i.forma_lancamento === 'razao' ? `<div class="muted" style="font-size:12px">${esc(i.rotulo_realizado || 'Realizado')} ÷ ${esc(i.rotulo_base || 'Base')} × 100</div>` : ''}</div>
-      <div class="lanc-campo ${i.forma_lancamento === 'razao' ? 'lanc-razao' : ''}">${camposLancamento(i, atual, { compacto: true })}
+        ${formaComCalculo(i.forma_lancamento) ? `<div class="muted" style="font-size:12px">${esc(formulaForma(i.forma_lancamento, i.rotulo_realizado, i.rotulo_base))}</div>` : ''}</div>
+      <div class="lanc-campo ${formaComCalculo(i.forma_lancamento) ? 'lanc-razao' : ''}">${camposLancamento(i, atual, { compacto: true })}
       ${atual ? selo(atual.status) : selo('pendente', 'Pendente')}</div></div>`;
   }).join('') || vazio('Nenhum indicador disponível para lançamento')}
     <div class="vazio" id="semResultado" hidden>Nenhum indicador corresponde aos filtros.</div>
@@ -172,7 +172,7 @@ rota('/lancar', async (el, _, q) => {
       const ind = lista[k];
       const anterior = meds[k].find((m) => m.periodo === periodo);
       let corpo;
-      if (ind.forma_lancamento === 'razao') {
+      if (formaComCalculo(ind.forma_lancamento)) {
         const r = $('[name=realizado]', item).value; const b = $('[name=base]', item).value;
         if (r === '' && b === '') continue;
         if (r === '' || b === '') { incompletos.push(ind.codigo || ind.nome); continue; }

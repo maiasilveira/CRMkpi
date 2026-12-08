@@ -2,6 +2,7 @@
 const { transacao } = require('../../db');
 const E = require('../../core/erros');
 const calc = require('./calculo');
+const formas = require('./formas');
 const { usuarioAtual } = require('../../core/contexto');
 
 const POLARIDADES = ['maior_melhor', 'menor_melhor', 'faixa'];
@@ -52,7 +53,7 @@ function criarIndicadoresService(db, core) {
       formula_calculo: E.texto(d.formula_calculo, 'formula_calculo'),
       objetivo_id: E.numero(d.objetivo_id, 'objetivo_id'),
       // Forma de lançamento: valor direto ou Realizado ÷ Base × 100 (rótulos orientam quem lança)
-      forma_lancamento: E.umDe(d.forma_lancamento, 'forma_lancamento', ['direto', 'razao'], 'direto'),
+      forma_lancamento: E.umDe(d.forma_lancamento, 'forma_lancamento', formas.CODIGOS, 'direto'),
       rotulo_realizado: E.texto(d.rotulo_realizado, 'rotulo_realizado'),
       rotulo_base: E.texto(d.rotulo_base, 'rotulo_base'),
     };
@@ -172,7 +173,7 @@ function criarIndicadoresService(db, core) {
     core.garantirEditar(indBase.departamento_id);
     E.exigir(interno || indBase.tipo !== 'calculado', 'Indicador calculado: o valor é obtido automaticamente pela fórmula');
     const periodo = E.periodo(dados.periodo);
-    // Realizado e Base informados: o valor é calculado (Realizado ÷ Base × 100); senão, valor direto
+    // Realizado e Base informados: o % é calculado pela forma do indicador (razão, variação ou redução); senão, valor direto
     const realizado = E.numero(dados.realizado, 'realizado');
     const base = E.numero(dados.base, 'base');
     let valor;
@@ -180,7 +181,7 @@ function criarIndicadoresService(db, core) {
       E.exigir(realizado !== null && base !== null, 'Informe o Realizado e a Base (ou apenas o valor em %)');
       E.exigir(realizado >= 0, 'O Realizado não pode ser negativo');
       E.exigir(base > 0, 'A Base deve ser maior que zero (sem ocorrências no período, não há percentual a lançar)');
-      valor = Math.round((realizado / base) * 100 * 10000) / 10000;
+      valor = formas.calcular(indBase.forma_lancamento, realizado, base);
     } else {
       valor = E.numero(dados.valor, 'valor', { obrigatorio: true });
     }

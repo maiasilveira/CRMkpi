@@ -4,6 +4,7 @@ const E = require('../../core/erros');
 const { lerPlanilha, periodoDe, numeroDe } = require('../../core/planilha');
 const { transacao } = require('../../db');
 const { periodoAnterior } = require('./alertas');
+const formas = require('./formas');
 
 function criarEntradaService(db, core, ind) {
   // ---------- Importação ----------
@@ -36,7 +37,7 @@ function criarEntradaService(db, core, ind) {
               `Informe realizado e base numéricos (realizado "${dados.realizado ?? ''}", base "${dados.base ?? ''}")`);
             E.exigir(realizado >= 0, 'O Realizado não pode ser negativo');
             E.exigir(base > 0, 'A Base deve ser maior que zero');
-            valor = Math.round((realizado / base) * 100 * 10000) / 10000;
+            valor = formas.calcular(i.forma_lancamento, realizado, base);
           } else {
             valor = numeroDe(dados.valor);
             E.exigir(valor !== null && !Number.isNaN(valor), `Valor inválido: "${dados.valor}"`);
@@ -96,8 +97,8 @@ function criarEntradaService(db, core, ind) {
       // Ordem da estrutura: diretoria → gerência → área → código
       .sort((a, b) => cmp(a.diretoria, b.diretoria) || cmp(a.gerencia, b.gerencia) || cmp(a.departamento, b.departamento) || cmp(a.codigo, b.codigo));
     // Indicadores "Realizado ÷ Base": preencher realizado e base (o % é calculado); os demais: preencher valor
-    const comoLancar = (i) => (i.forma_lancamento === 'razao'
-      ? `realizado = ${i.rotulo_realizado || 'Realizado'}; base = ${i.rotulo_base || 'Base'} (ou o % em valor)` : 'valor');
+    const comoLancar = (i) => (formas.comCalculo(i.forma_lancamento)
+      ? `realizado = ${i.rotulo_realizado || 'Realizado'}; base = ${i.rotulo_base || 'Base'}; % = ${formas.textoFormula(i.forma_lancamento, 'realizado', 'base')} (ou o % em valor)` : 'valor');
     // Nome do arquivo indica o filtro (ex.: modelo-medicoes-2026-11-silvio.xlsx)
     const slug = (t) => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
     const sufixo = [responsavel && slug(responsavel), area && slug(db.prepare('SELECT COALESCE(sigla, nome) n FROM departamentos WHERE id=?').get(area)?.n || '')]
@@ -142,7 +143,7 @@ function criarEntradaService(db, core, ind) {
     [
       'Como preencher',
       '1. Preencha a coluna "valor" de cada indicador (pode usar vírgula decimal). Linhas sem valor são ignoradas.',
-      '   Indicadores "Realizado ÷ Base" (veja a coluna como_lancar): preencha "realizado" e "base" — o % é calculado (realizado ÷ base × 100). Se preferir, informe só o % em "valor".',
+      '   Indicadores "Realizado ÷ Base" (veja a coluna como_lancar): preencha "realizado" e "base" — o % é calculado pela fórmula indicada na própria coluna (razão, variação ou redução). Se preferir, informe só o % em "valor".',
       '2. Confira a coluna "periodo" (formato AAAA-MM). Para lançar outro mês, altere o período na linha.',
       '3. "comentario" é opcional.',
       '4. As colunas indicador, responsavel, departamento, gerencia, diretoria, unidade e meta são apenas para identificação (use as setas do cabeçalho para filtrar): não altere a coluna "codigo".',

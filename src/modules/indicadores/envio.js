@@ -6,6 +6,7 @@
 const E = require('../../core/erros');
 const { usuarioAtual } = require('../../core/contexto');
 const { periodoAnterior } = require('./alertas');
+const formas = require('./formas');
 
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const mesExtenso = (p) => { const [a, m] = p.split('-').map(Number); return `${MESES[m - 1]}/${a}`; };
@@ -51,8 +52,8 @@ function criarEnvioService(db, core, ind, entrada, notificacoes) {
 
   function textoEmail(tipo, periodo, nome, inds, c) {
     const url = notificacoes.appUrl();
-    const linhas = inds.map((i) => `  • ${i.codigo} — ${i.nome}${i.forma_lancamento === 'razao'
-      ? ` (informe ${i.rotulo_realizado || 'Realizado'} e ${i.rotulo_base || 'Base'}; o % é calculado)` : ''}`);
+    const linhas = inds.map((i) => `  • ${i.codigo} — ${i.nome}${formas.comCalculo(i.forma_lancamento)
+      ? ` (informe ${i.rotulo_realizado || 'Realizado'} e ${i.rotulo_base || 'Base'}; o % é calculado: ${formas.textoFormula(i.forma_lancamento, i.rotulo_realizado, i.rotulo_base)})` : ''}`);
     return [
       `Olá, ${String(nome).split(' ')[0]}.`, '',
       tipo === 'lembrete'

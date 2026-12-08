@@ -372,7 +372,7 @@ test('lançamento por Realizado ÷ Base: % calculado na medição, na importaç�
   // Modelo de medições orienta como lançar
   const modelo = (await req('GET', '/indicadores/importar/modelo?formato=csv&periodo=2026-08')).body.replace(/^﻿/, '').trim().split(/\r\n/);
   // (o texto tem ";" e por isso vai entre aspas no CSV)
-  assert.ok(modelo.find((l) => l.startsWith('ENT;')).endsWith('"realizado = Entregas no prazo; base = Entregas previstas (ou o % em valor)"'));
+  assert.ok(modelo.find((l) => l.startsWith('ENT;')).endsWith('"realizado = Entregas no prazo; base = Entregas previstas; % = realizado ÷ base × 100 (ou o % em valor)"'));
   assert.ok(modelo.find((l) => l.startsWith('DIR;')).endsWith(';valor'));
 
   // Importação de fichas: forma e rótulos por planilha
@@ -382,6 +382,44 @@ test('lançamento por Realizado ÷ Base: % calculado na medição, na importaç�
   assert.deepEqual([f.atualizados, f.erros], [1, 0]);
   const dir = (await req('GET', '/indicadores')).body.find((x) => x.codigo === 'DIR');
   assert.deepEqual([dir.forma_lancamento, dir.rotulo_realizado, dir.rotulo_base], ['razao', 'Chamados no SLA', 'Chamados encerrados']);
+});
+
+test('formas Variação e Redução: % calculado a partir de Realizado e Base', async (t) => {
+  const { req, novo } = await base(t);
+  // Variação x orçado: (custo ÷ orçado − 1) × 100; menor é melhor, meta 0, tolerância +4
+  const cns = await novo({ codigo: 'CNS', nome: 'Custo x orçado', meta: 0, limite_superior: 4, polaridade: 'menor_melhor', unidade: '% var. x orçado',
+    forma_lancamento: 'variacao', rotulo_realizado: 'Custo realizado', rotulo_base: 'Custo orçado' });
+  assert.equal(cns.forma_lancamento, 'variacao');
+  let m = (await req('POST', `/indicadores/${cns.id}/medicoes`, { periodo: '2026-01', realizado: 103, base: 100 })).body;
+  assert.deepEqual([m.valor, m.status], [3, 'atencao']);
+  m = (await req('POST', `/indicadores/${cns.id}/medicoes`, { periodo: '2026-02', realizado: 95, base: 100 })).body;
+  assert.deepEqual([m.valor, m.status], [-5, 'atingido'], 'abaixo do orçado');
+  m = (await req('POST', `/indicadores/${cns.id}/medicoes`, { periodo: '2026-03', realizado: 110, base: 100 })).body;
+  assert.deepEqual([m.valor, m.status], [10, 'desvio']);
+
+  // Redução (saving): (1 − contratado ÷ orçado) × 100
+  const sav = await novo({ codigo: 'SAV', nome: 'Saving', meta: 8, limite_inferior: 5, forma_lancamento: 'reducao', rotulo_realizado: 'Valor contratado', rotulo_base: 'Valor orçado' });
+  m = (await req('POST', `/indicadores/${sav.id}/medicoes`, { periodo: '2026-01', realizado: 920, base: 1000 })).body;
+  assert.deepEqual([m.valor, m.realizado, m.base, m.status], [8, 920, 1000, 'atingido']);
+
+  // Importação usa a forma do indicador; o modelo mostra a fórmula
+  const r = (await req('POST', '/indicadores/importar?nome=m.csv', Buffer.from('codigo;periodo;realizado;base\nCNS;2026-04;104;100\nSAV;2026-04;94;100\n'),
+    { headers: { 'Content-Type': 'application/octet-stream' } })).body;
+  assert.deepEqual(r.linhas.map((l) => l.valor), [4, 6]);
+  const sim = (await req('POST', '/indicadores/importar?nome=m.csv&simular=1', Buffer.from('codigo;periodo;realizado;base\nCNS;2026-05;50;40\n'),
+    { headers: { 'Content-Type': 'application/octet-stream' } })).body;
+  assert.equal(sim.linhas[0].valor, 25, 'simulação calcula igual');
+  const modelo = (await req('GET', '/indicadores/importar/modelo?formato=csv&periodo=2026-06')).body;
+  assert.ok(modelo.includes('% = (realizado ÷ base − 1) × 100'));
+  assert.ok(modelo.includes('% = (1 − realizado ÷ base) × 100'));
+
+  // Fichas aceitam os nomes das formas
+  const f = (await req('POST', '/indicadores/fichas/importar?nome=f.csv',
+    Buffer.from('codigo;forma_lancamento\nCNS;Redução\nSAV;Variação (Realizado ÷ Base − 1)\n'), { headers: { 'Content-Type': 'application/octet-stream' } })).body;
+  assert.deepEqual([f.atualizados, f.erros], [2, 0]);
+  const lista = (await req('GET', '/indicadores')).body;
+  assert.deepEqual(['CNS', 'SAV'].map((c) => lista.find((x) => x.codigo === c).forma_lancamento), ['reducao', 'variacao']);
+  assert.equal((await req('POST', '/indicadores', { codigo: 'X', nome: 'X', departamento_id: cns.departamento_id, polaridade: 'maior_melhor', meta: 1, forma_lancamento: 'outra' })).status, 400);
 });
 
 test('integração HTTP/JSON coleta o valor do indicador', async (t) => {
