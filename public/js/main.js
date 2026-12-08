@@ -2,17 +2,27 @@
 /* Inicialização: sessão, menu por perfil, notificações e PWA. */
 
 function montarNav() {
-  const itens = [['#/', 'Painel']];
   if (!estado.usuario) { $('#nav').innerHTML = ''; return; }
-  if (temModulo('indicadores') && pode('kpi.ver')) itens.push(['#/indicadores', 'KPIs'], ['#/planos', 'Planos'], ['#/mapa', 'Mapa estratégico']);
-  if (temModulo('metas') && pode('metas.ver')) itens.push(['#/metas', 'Metas']);
-  if (temModulo('governanca')) itens.push(['#/reunioes', 'Reuniões']); // ranking de KPIs fica no Painel
-  $('#nav').innerHTML = itens.map(([h, t]) => `<a href="${h}">${t}</a>`).join('');
+  // Menus suspensos por módulo: cada um reúne o painel e as telas só daquele módulo.
+  // [href, texto, visível, prefixo] — prefixo: também fica destacado nas subpáginas (ex.: #/indicadores/12)
+  const kpis = comKpis() ? [
+    ['#/', 'Painel de KPIs', true], ['#/indicadores', 'Indicadores', true, true], ['#/planos', 'Planos de ação', true, true],
+    ['#/mapa', 'Mapa estratégico', true], ['#/lancar', 'Lançamento rápido', pode('kpi.lancar')],
+    ['#/importar', 'Importar planilhas', podeAlguma('kpi.lancar', 'kpi.editar')],
+  ] : [];
+  const metas = comMetas() ? [
+    ['#/metas/painel', 'Painel de metas', true], ['#/metas', 'Scorecard do ciclo', true],
+    ['#/colaboradores', 'Colaboradores', podeAlguma('metas.lancar', 'metas.gerir')],
+    ['#/metas/alteracoes', 'Alterações de metas', podeAlguma('metas.lancar', 'metas.gerir')],
+  ] : [];
+  const link = ([h, t, , prefixo]) => `<a href="${h}"${prefixo ? ' data-prefixo' : ''}>${t}</a>`;
+  const grupo = (titulo, itens) => (itens.some(([, , v]) => v) ? `<details class="menu nav-grupo"><summary>${titulo} <span class="seta" aria-hidden="true">▾</span></summary>
+    <div>${itens.filter(([, , v]) => v).map(link).join('')}</div></details>` : '');
+  $('#nav').innerHTML = grupo('KPIs', kpis) + grupo('Metas', metas)
+    + (temModulo('governanca') ? link(['#/reunioes', 'Reuniões', true, true]) : '')
+    + (!kpis.length && !metas.length ? link(['#/', 'Painel', true]) : '');
   const admin = [
     ['#/departamentos', 'Estrutura organizacional', true],
-    ['#/colaboradores', 'Colaboradores', temModulo('metas') && podeAlguma('metas.lancar', 'metas.gerir')],
-    ['#/metas/alteracoes', 'Alterações de metas', temModulo('metas') && podeAlguma('metas.lancar', 'metas.gerir')],
-    ['#/importar', 'Importar planilhas', temModulo('indicadores') && pode('kpi.ver') && podeAlguma('kpi.lancar', 'kpi.editar')],
     ['#/admin/integracoes', 'Integrações', temModulo('indicadores') && pode('kpi.ver') && pode('kpi.envio')],
     ['#/admin/usuarios', 'Usuários', pode('admin.usuarios')], ['#/admin/perfis', 'Perfis de acesso', pode('admin.usuarios')],
     ['#/admin/tokens', 'Tokens de API', pode('admin.config')], ['#/admin/config', 'Configurações', pode('admin.config')],
@@ -48,6 +58,12 @@ async function iniciarSessao() {
   };
 }());
 $('#menuBtn').onclick = () => $('#nav').classList.toggle('aberto');
+// Menus suspensos do topo: um aberto por vez; clicar fora fecha
+document.addEventListener('click', (e) => {
+  const noLink = e.target.closest('#nav details a');
+  for (const g of $$('#nav details[open]')) if (!g.contains(e.target) || noLink) g.open = false;
+});
+$('#nav').addEventListener('toggle', (e) => { if (e.target.open) for (const g of $$('#nav details[open]')) if (g !== e.target) g.open = false; }, true);
 $('#sinoBtn').onclick = tentar(abrirNotificacoes);
 
 (async function iniciar() {

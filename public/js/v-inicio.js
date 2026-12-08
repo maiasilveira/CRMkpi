@@ -34,37 +34,37 @@ rota('/perfil', async (el) => {
   $('#fSenha', el).addEventListener('submit', tentar(async (e) => { e.preventDefault(); await api('/eu/senha', { metodo: 'PUT', corpo: dadosForm(e.target) }); e.target.reset(); toast('Senha alterada'); }));
 });
 
-// ============ PAINEL ============
-rota('/', async (el, _, q) => {
-  // Visões separadas: KPIs (acompanhamento) e Metas (bonificáveis). Cada parte só aparece para quem tem a permissão de vê-la.
-  const comKpi = temModulo('indicadores') && pode('kpi.ver');
-  const comMetas = temModulo('metas') && pode('metas.ver');
-  let visao = 'tudo';
-  if (comKpi && comMetas) {
-    try { visao = q.visao || localStorage.getItem('visaoPainel') || 'tudo'; if (q.visao) localStorage.setItem('visaoPainel', q.visao); } catch { visao = q.visao || 'tudo'; }
-    if (!['tudo', 'kpis', 'metas'].includes(visao)) visao = 'tudo';
-  }
-  const mostraKpi = comKpi && visao !== 'metas';
-  const mostraMetas = comMetas && visao !== 'kpis';
-  const [pi, ciclos] = await Promise.all([
-    mostraKpi ? api('/indicadores/painel') : null,
-    temModulo('metas') ? api('/metas/ciclos') : [],
-  ]);
+// ============ PAINÉIS ============
+// Cada módulo tem o próprio painel: KPIs (#/) e Metas (#/metas/painel), acessados pelos menus do topo.
+const comKpis = () => temModulo('indicadores') && pode('kpi.ver');
+const comMetas = () => temModulo('metas') && pode('metas.ver');
+
+/** Ciclo atual (ativo ou o mais recente) e "meu bônus" de quem participa dele. */
+async function cicloEMeuBonus() {
+  const ciclos = temModulo('metas') ? await api('/metas/ciclos') : [];
   const ciclo = ciclos.find((c) => c.status === 'ativo') || ciclos[0];
-  const [ap, meu] = ciclo ? await Promise.all([mostraMetas ? api(`/metas/ciclos/${ciclo.id}/apuracao`) : null,
-    visao !== 'kpis' ? api(`/metas/ciclos/${ciclo.id}/meu-bonus`) : null]) : [null, null];
-  const seletor = comKpi && comMetas ? `<nav class="visao-seletor" aria-label="Visão do painel">${[['tudo', 'Tudo'], ['kpis', 'KPIs'], ['metas', 'Metas']]
-    .map(([v, t]) => `<a href="#/?visao=${v}" class="${visao === v ? 'ativo' : ''}"${visao === v ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>` : '';
-  let html = `<div class="cabecalho"><div><h1>Olá, ${esc(estado.usuario.nome.split(' ')[0])}</h1><div class="muted">Painel de gestão${veTodasAreas() ? '' : ' — dados das suas áreas'}</div></div>
-    <div class="acoes">${seletor}${mostraKpi && pode('kpi.lancar') ? '<a class="btn pri" href="#/lancar">Lançamento rápido</a>' : ''}</div></div>`;
-  if (meu?.participa) {
-    html += `<a class="card destaque clicavel" href="#/metas?ciclo=${meu.ciclo.id}&aba=individuais"><div class="depto-topo"><div><h2 style="margin:0">Meu bônus — ${esc(meu.ciclo.nome)}</h2>
+  return { ciclo, meu: ciclo ? await api(`/metas/ciclos/${ciclo.id}/meu-bonus`) : null };
+}
+const cardMeuBonus = (meu) => (meu?.participa ? `<a class="card destaque clicavel" href="#/metas?ciclo=${meu.ciclo.id}&aba=individuais"><div class="depto-topo"><div><h2 style="margin:0">Meu bônus — ${esc(meu.ciclo.nome)}</h2>
       <div class="muted">Nota final ${pct(meu.nota_final)} · ${meu.meses_elegiveis}/${meu.meses_ciclo} meses elegíveis${meu.redutor_pct ? ` · redutor ${pct(meu.redutor_pct)}` : ''}</div>
       ${meu.motivos.length ? `<div class="muted">⚠ ${esc(meu.motivos.join('; '))}</div>` : ''}</div>
-      <div class="nota-grande">${moeda(meu.bonus)}</div></div><p class="dica">Valor ${meu.ciclo.status === 'encerrado' ? 'final' : 'parcial, calculado com os resultados lançados até agora'}. Clique para ver o detalhamento.</p></a>`;
+      <div class="nota-grande">${moeda(meu.bonus)}</div></div><p class="dica">Valor ${meu.ciclo.status === 'encerrado' ? 'final' : 'parcial, calculado com os resultados lançados até agora'}. Clique para ver o detalhamento.</p></a>` : '');
+const cabecalhoPainel = (titulo) => `<div class="cabecalho"><div><h1>${titulo}</h1>
+  <div class="muted">Olá, ${esc(estado.usuario.nome.split(' ')[0])}${veTodasAreas() ? '' : ' — dados das suas áreas'}</div></div></div>`;
+
+rota('/', async (el) => {
+  if (!comKpis()) {
+    if (comMetas()) { irPara('#/metas/painel'); return; }
+    // Sem acesso aos módulos: só o próprio bônus, se participar de um ciclo
+    const { meu } = await cicloEMeuBonus();
+    el.innerHTML = cabecalhoPainel('Painel') + (cardMeuBonus(meu) || '<div class="card vazio">Nenhum dado disponível para o seu perfil.</div>');
+    return;
   }
-  if (pi) {
-    html += `<div class="grid resumo-painel" style="margin-bottom:16px">
+  const pi = await api('/indicadores/painel');
+  let html = cabecalhoPainel('Painel de KPIs');
+  // Quem não vê o módulo Metas ainda vê o próprio bônus aqui
+  if (!comMetas()) html += cardMeuBonus((await cicloEMeuBonus()).meu);
+  html += `<div class="grid resumo-painel" style="margin-bottom:16px">
       ${stat('KPIs ativos', pi.total_indicadores, '', '', '#/indicadores')}
       ${pi.ligados_metas ? stat('Ligados a metas', pi.ligados_metas, '', '', '#/indicadores?grupo=meta') : ''}
       ${stat('Atingidos', pi.status.atingido, 'ok', '', '#/indicadores?status=atingido')}
@@ -85,7 +85,15 @@ rota('/', async (el, _, q) => {
     return `<tr><td><a href="#/indicadores?departamento_id=${d.departamento_id}">${esc(d.departamento)}</a></td><td class="num">${lk(d.total)}</td><td class="num">${lk(d.atingido, 'atingido')}</td><td class="num">${lk(d.atencao, 'atencao')}</td><td class="num">${lk(d.desvio, 'desvio')}</td><td class="col-saude">${barra(d.total ? (d.atingido / d.total) * 100 : 0, 100)}</td></tr>`;
   }).join('') || '<tr><td colspan="6" class="vazio">Sem indicadores</td></tr>'}
       </tbody></table></div></div></div></div>`;
-  }
+  el.innerHTML = html;
+  if ($('#cardRanking', el)) await rankingKpis($('#cardRanking', el));
+});
+
+rota('/metas/painel', async (el) => {
+  if (!comMetas()) { irPara('#/'); return; }
+  const { ciclo, meu } = await cicloEMeuBonus();
+  const ap = ciclo ? await api(`/metas/ciclos/${ciclo.id}/apuracao`) : null;
+  let html = cabecalhoPainel('Painel de metas') + cardMeuBonus(meu);
   if (ap && ap.departamentos.length) {
     const g = ap.gatilho_corporativo;
     html += `<div class="card"><div class="depto-topo"><h2 style="margin:0">Metas bonificáveis — ${esc(ap.ciclo.nome)} ${selo(ap.ciclo.status)}</h2><a class="btn peq" href="#/metas?ciclo=${ap.ciclo.id}">Abrir scorecard</a></div>
@@ -95,12 +103,10 @@ rota('/', async (el, _, q) => {
       <div class="tabela-wrap"><table><thead><tr><th>Departamento</th><th>Nota</th>${pode('metas.valores') ? '<th class="num">Bônus</th>' : ''}<th>Apuração</th></tr></thead><tbody>
       ${ap.departamentos.map((d) => `<tr><td><a href="#/metas?ciclo=${ap.ciclo.id}">${esc(d.departamento)}</a></td><td style="min-width:180px">${barra(d.nota)}</td>${pode('metas.valores') ? `<td class="num">${moeda(d.bonus)}</td>` : ''}<td>${selo(d.status_apuracao)}</td></tr>`).join('')}
       </tbody></table></div></div>`;
-  } else if (mostraMetas && visao === 'metas') {
-    html += `<div class="card vazio">${ciclo ? `Nenhuma meta bonificável cadastrada no ciclo ${esc(ciclo.nome)}.` : 'Nenhum ciclo de metas cadastrado.'}<br><br><a class="btn" href="#/metas">Abrir Metas</a></div>`;
+  } else {
+    html += `<div class="card vazio">${ciclo ? `Nenhuma meta bonificável cadastrada no ciclo ${esc(ciclo.nome)}.` : 'Nenhum ciclo de metas cadastrado.'}<br><br><a class="btn" href="#/metas">Abrir o scorecard do ciclo</a></div>`;
   }
-  if (!pi && !ap && !meu?.participa && visao !== 'metas') html += '<div class="card vazio">Nenhum dado disponível.</div>';
   el.innerHTML = html;
-  if ($('#cardRanking', el)) await rankingKpis($('#cardRanking', el));
 });
 
 // ============ RANKING DE KPIs (no Painel) ============

@@ -137,8 +137,10 @@ async function render() {
   document.body.classList.toggle('sem-sessao', !estado.usuario);
   for (const a of $$('#nav a')) {
     const alvo = a.getAttribute('href').slice(1);
-    a.classList.toggle('ativo', alvo === '/' ? caminho === '/' : caminho === alvo || caminho.startsWith(alvo + '/'));
+    a.classList.toggle('ativo', caminho === alvo || (a.hasAttribute('data-prefixo') && caminho.startsWith(alvo + '/')));
   }
+  // Menu suspenso: destaca o módulo da página atual e fecha ao navegar
+  for (const g of $$('#nav details')) { g.open = false; g.querySelector('summary').classList.toggle('ativo', !!g.querySelector('a.ativo')); }
   $('#nav').classList.remove('aberto');
   for (const [re, fn, publica] of rotas) {
     const m = caminho.match(re);

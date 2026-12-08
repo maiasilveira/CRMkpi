@@ -32,16 +32,22 @@ h3 { font-size: 15px; margin: 0 0 8px; }
 .marca { font-weight: 700; font-size: 16px; color: var(--txt); white-space: nowrap; }
 .marca:hover { text-decoration: none; }
 .logo { color: var(--pri); }
-.nav { display: flex; gap: 4px; flex: 1; overflow-x: auto; }
-.nav a { padding: 6px 12px; border-radius: 8px; color: var(--txt2); white-space: nowrap; }
-.nav a:hover { background: var(--sup2); text-decoration: none; }
-.nav a.ativo { background: var(--sup2); color: var(--txt); font-weight: 600; }
+.nav { display: flex; gap: 4px; flex: 1; align-items: center; }
+.nav > a, .nav-grupo > summary { padding: 6px 12px; border-radius: 8px; color: var(--txt2); white-space: nowrap; }
+.nav > a:hover, .nav-grupo > summary:hover { background: var(--sup2); text-decoration: none; }
+.nav > a.ativo, .nav-grupo > summary.ativo { background: var(--sup2); color: var(--txt); font-weight: 600; }
+.nav-grupo > summary { user-select: none; }
+.nav-grupo .seta { font-size: 11px; margin-left: 2px; }
+.nav-grupo[open] > summary { background: var(--sup2); color: var(--txt); }
+.menu.nav-grupo > div { left: 0; right: auto; min-width: 210px; }
+.nav-grupo > div a.ativo { background: var(--sup2); font-weight: 600; }
 .menu-btn, .tema-btn { background: none; border: 1px solid var(--borda); color: var(--txt); border-radius: 8px; width: 36px; height: 36px; cursor: pointer; font-size: 16px; }
 .menu-btn { display: none; }
 @media (max-width: 760px) {
   .menu-btn { display: block; }
   .nav { display: none; position: absolute; top: 56px; left: 0; right: 0; flex-direction: column; background: var(--sup); border-bottom: 1px solid var(--borda); padding: 8px; }
-  .nav.aberto { display: flex; }
+  .nav.aberto { display: flex; align-items: stretch; }
+  .menu.nav-grupo > div { position: static; box-shadow: none; border: none; padding: 0 0 4px 12px; }
   .marca { flex: 1; }
 }
 
@@ -213,9 +219,6 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 label.check input { width: auto; }
 fieldset.grupo-perm { border: 1px solid var(--borda); border-radius: 8px; padding: 8px 12px 10px; margin: 10px 0 0; display: grid; gap: 6px; }
 fieldset.grupo-perm legend { font-weight: 600; padding: 0 6px; }
-.visao-seletor { display: inline-flex; border: 1px solid var(--borda); border-radius: 8px; overflow: hidden; }
-.visao-seletor a { padding: 6px 14px; text-decoration: none; color: var(--txt); font-size: 14px; }
-.visao-seletor a.ativo { background: var(--pri); color: var(--pri-txt); }
 label.inline { flex-direction: row; align-items: center; gap: 8px; }
 label.inline input, label.inline select { width: auto; }
 .aviso { padding: 10px 12px; border-radius: 8px; background: var(--ok-bg); color: var(--ok); margin: 10px 0; }
