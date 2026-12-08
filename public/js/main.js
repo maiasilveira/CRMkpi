@@ -1,26 +1,29 @@
 'use strict';
 /* Inicialização: sessão, menu por perfil, notificações e PWA. */
 
+/** Itens do menu lateral de cada módulo: [href, texto, ícone, visível, prefixo]. Prefixo: destacado também nas subpáginas (#/indicadores/12). */
+function itensModulo(m) {
+  const reunioes = ['#/reunioes', 'Reuniões', '👥', temModulo('governanca'), true];
+  if (m === 'kpis') {
+    return [['#/kpis', 'Painel', '▦', true], ['#/indicadores', 'Indicadores', '☰', true, true], ['#/planos', 'Planos de ação', '✓', true, true],
+      ['#/mapa', 'Mapa estratégico', '◈', true], ['#/lancar', 'Lançamento rápido', '⚡', pode('kpi.lancar')],
+      ['#/importar', 'Importar planilhas', '⤒', podeAlguma('kpi.lancar', 'kpi.editar')], reunioes];
+  }
+  return [['#/metas/painel', 'Painel', '▦', true], ['#/metas', 'Scorecard do ciclo', '◎', true],
+    ['#/colaboradores', 'Colaboradores', '☺', podeAlguma('metas.lancar', 'metas.gerir')],
+    ['#/metas/alteracoes', 'Alterações de metas', '⇄', podeAlguma('metas.lancar', 'metas.gerir')], reunioes];
+}
+
 function montarNav() {
-  if (!estado.usuario) { $('#nav').innerHTML = ''; return; }
-  // Menus suspensos por módulo: cada um reúne o painel e as telas só daquele módulo.
-  // [href, texto, visível, prefixo] — prefixo: também fica destacado nas subpáginas (ex.: #/indicadores/12)
-  const kpis = comKpis() ? [
-    ['#/', 'Painel de KPIs', true], ['#/indicadores', 'Indicadores', true, true], ['#/planos', 'Planos de ação', true, true],
-    ['#/mapa', 'Mapa estratégico', true], ['#/lancar', 'Lançamento rápido', pode('kpi.lancar')],
-    ['#/importar', 'Importar planilhas', podeAlguma('kpi.lancar', 'kpi.editar')],
-  ] : [];
-  const metas = comMetas() ? [
-    ['#/metas/painel', 'Painel de metas', true], ['#/metas', 'Scorecard do ciclo', true],
-    ['#/colaboradores', 'Colaboradores', podeAlguma('metas.lancar', 'metas.gerir')],
-    ['#/metas/alteracoes', 'Alterações de metas', podeAlguma('metas.lancar', 'metas.gerir')],
-  ] : [];
-  const link = ([h, t, , prefixo]) => `<a href="${h}"${prefixo ? ' data-prefixo' : ''}>${t}</a>`;
-  const grupo = (titulo, itens) => (itens.some(([, , v]) => v) ? `<details class="menu nav-grupo"><summary>${titulo} <span class="seta" aria-hidden="true">▾</span></summary>
-    <div>${itens.filter(([, , v]) => v).map(link).join('')}</div></details>` : '');
-  $('#nav').innerHTML = grupo('KPIs', kpis) + grupo('Metas', metas)
-    + (temModulo('governanca') ? link(['#/reunioes', 'Reuniões', true, true]) : '')
-    + (!kpis.length && !metas.length ? link(['#/', 'Painel', true]) : '');
+  if (!estado.usuario) { $('#nav').innerHTML = ''; $('#seletorModulo').innerHTML = ''; return; }
+  // Um módulo por vez: o seletor no topo troca entre KPIs e Metas e o menu lateral mostra só as telas do módulo escolhido
+  const disp = modulosDisponiveis();
+  const atual = moduloAtual();
+  $('#seletorModulo').innerHTML = disp.length > 1 ? disp.map((m) => `<a href="${PAINEL_MODULO[m]}" class="${m === atual ? 'ativo' : ''}"${m === atual ? ' aria-current="true"' : ''}>${NOME_MODULO[m]}</a>`).join('') : '';
+  $('#nav').innerHTML = atual ? `<div class="lateral-titulo">${NOME_MODULO[atual]}</div>
+    ${itensModulo(atual).filter(([, , , v]) => v).map(([h, t, ic, , prefixo]) => `<a href="${h}"${prefixo ? ' data-prefixo' : ''}><span class="ic" aria-hidden="true">${ic}</span>${t}</a>`).join('')}
+    ${disp.length > 1 ? '<div class="lateral-sep"></div><a href="#/modulos"><span class="ic" aria-hidden="true">⇆</span>Escolher módulo</a>' : ''}` : '';
+  marcarNav();
   const admin = [
     ['#/departamentos', 'Estrutura organizacional', true],
     ['#/admin/integracoes', 'Integrações', temModulo('indicadores') && pode('kpi.ver') && pode('kpi.envio')],
@@ -58,12 +61,7 @@ async function iniciarSessao() {
   };
 }());
 $('#menuBtn').onclick = () => $('#nav').classList.toggle('aberto');
-// Menus suspensos do topo: um aberto por vez; clicar fora fecha
-document.addEventListener('click', (e) => {
-  const noLink = e.target.closest('#nav details a');
-  for (const g of $$('#nav details[open]')) if (!g.contains(e.target) || noLink) g.open = false;
-});
-$('#nav').addEventListener('toggle', (e) => { if (e.target.open) for (const g of $$('#nav details[open]')) if (g !== e.target) g.open = false; }, true);
+document.addEventListener('click', (e) => { if ($('#nav').classList.contains('aberto') && !e.target.closest('#nav, #menuBtn')) $('#nav').classList.remove('aberto'); });
 $('#sinoBtn').onclick = tentar(abrirNotificacoes);
 
 (async function iniciar() {

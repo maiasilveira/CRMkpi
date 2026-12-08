@@ -125,6 +125,26 @@ const deptoOpcoesEditaveis = (sel, vazio, p) => opcoes(estado.departamentos.filt
 
 // ============ Roteador ============
 const rotas = [];
+// ============ Módulos (KPIs | Metas) ============
+const NOME_MODULO = { kpis: 'KPIs', metas: 'Metas' };
+const PAINEL_MODULO = { kpis: '#/kpis', metas: '#/metas/painel' };
+const MODULO_DA_ROTA = [[/^\/(kpis|indicadores|planos|mapa|lancar|importar)(\/|$)/, 'kpis'], [/^\/(metas|colaboradores)(\/|$)/, 'metas']];
+const modulosDisponiveis = () => [...(comKpis() ? ['kpis'] : []), ...(comMetas() ? ['metas'] : [])];
+let moduloEscolhido = null;
+/** Módulo em uso: o escolhido nesta sessão, senão o último usado neste aparelho, senão o primeiro disponível. */
+function moduloAtual() {
+  let m = moduloEscolhido;
+  if (!m) { try { m = localStorage.getItem('modulo'); } catch { /* sem storage */ } }
+  const disp = modulosDisponiveis();
+  return disp.includes(m) ? m : disp[0] || null;
+}
+function escolherModulo(m) { moduloEscolhido = m; try { localStorage.setItem('modulo', m); } catch { /* sem storage */ } }
+function marcarNav(caminho = (location.hash.slice(1) || '/').split('?')[0]) {
+  for (const a of $$('#nav a')) {
+    const alvo = a.getAttribute('href').slice(1);
+    a.classList.toggle('ativo', caminho === alvo || (a.hasAttribute('data-prefixo') && caminho.startsWith(alvo + '/')));
+  }
+}
 const rota = (padrao, fn, { publica = false } = {}) => rotas.push([new RegExp('^' + padrao.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn, publica]);
 const irPara = (h) => { if (location.hash !== h) location.hash = h; else render(); };
 
@@ -135,12 +155,11 @@ async function render() {
   // Substitui o contêiner para descartar listeners da tela anterior
   const antigo = $('#app'); const el = antigo.cloneNode(false); antigo.replaceWith(el);
   document.body.classList.toggle('sem-sessao', !estado.usuario);
-  for (const a of $$('#nav a')) {
-    const alvo = a.getAttribute('href').slice(1);
-    a.classList.toggle('ativo', caminho === alvo || (a.hasAttribute('data-prefixo') && caminho.startsWith(alvo + '/')));
-  }
-  // Menu suspenso: destaca o módulo da página atual e fecha ao navegar
-  for (const g of $$('#nav details')) { g.open = false; g.querySelector('summary').classList.toggle('ativo', !!g.querySelector('a.ativo')); }
+  // A página aberta define o módulo (KPIs ou Metas) mostrado no seletor do topo e no menu lateral
+  const doCaminho = MODULO_DA_ROTA.find(([re]) => re.test(caminho))?.[1];
+  if (estado.usuario && doCaminho && modulosDisponiveis().includes(doCaminho) && doCaminho !== moduloAtual()) { escolherModulo(doCaminho); montarNav(); }
+  document.body.classList.toggle('sem-lateral', ['/modulos', '/login'].includes(caminho) || !moduloAtual());
+  marcarNav(caminho);
   $('#nav').classList.remove('aberto');
   for (const [re, fn, publica] of rotas) {
     const m = caminho.match(re);

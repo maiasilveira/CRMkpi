@@ -2,7 +2,7 @@
 /* Governança: reuniões de análise crítica (o ranking de KPIs fica no Painel). */
 
 // A antiga aba Benchmark foi substituída pelo card 'Ranking de KPIs' no Painel; endereços salvos levam ao Painel.
-rota('/benchmark', async () => { irPara('#/'); });
+rota('/benchmark', async () => { irPara('#/kpis'); });
 
 rota('/reunioes', async (el) => {
   const lista = await api('/governanca/reunioes');

@@ -15,15 +15,18 @@
   <a class="pular" href="#app">Pular para o conteúdo</a>
   <header class="topo">
     <button class="menu-btn" id="menuBtn" aria-label="Abrir menu">☰</button>
-    <a href="#/" class="marca"><span class="logo">◆</span> KPI &amp; Metas</a>
-    <nav id="nav" class="nav" aria-label="Principal"></nav>
+    <a href="#/modulos" class="marca" title="Escolher o módulo"><span class="logo">◆</span> KPI &amp; Metas</a>
+    <nav id="seletorModulo" class="seletor-modulo" aria-label="Módulo"></nav>
     <div class="topo-acoes">
       <button class="btn-icone" id="sinoBtn" aria-label="Notificações">🔔<span id="sinoQtd" class="qtd" hidden></span></button>
       <button class="btn-icone" id="temaBtn" title="Alternar tema" aria-label="Alternar tema">🌓</button>
       <details class="menu menu-usuario" id="menuUsuario"></details>
     </div>
   </header>
-  <main id="app" class="conteudo" aria-live="polite"></main>
+  <div class="corpo">
+    <nav id="nav" class="lateral" aria-label="Menu do módulo"></nav>
+    <main id="app" class="conteudo" aria-live="polite"></main>
+  </div>
   <datalist id="dlPessoas"></datalist>
   <div id="modal" class="modal" hidden>
     <div class="modal-caixa" role="dialog" aria-modal="true" aria-labelledby="modalTitulo">

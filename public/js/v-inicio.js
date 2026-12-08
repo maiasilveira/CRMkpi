@@ -52,14 +52,30 @@ const cardMeuBonus = (meu) => (meu?.participa ? `<a class="card destaque clicave
 const cabecalhoPainel = (titulo) => `<div class="cabecalho"><div><h1>${titulo}</h1>
   <div class="muted">Olá, ${esc(estado.usuario.nome.split(' ')[0])}${veTodasAreas() ? '' : ' — dados das suas áreas'}</div></div></div>`;
 
+// Entrada: abre o último módulo usado neste aparelho; sem escolha anterior e com os dois módulos, mostra a tela de escolha
 rota('/', async (el) => {
-  if (!comKpis()) {
-    if (comMetas()) { irPara('#/metas/painel'); return; }
-    // Sem acesso aos módulos: só o próprio bônus, se participar de um ciclo
-    const { meu } = await cicloEMeuBonus();
-    el.innerHTML = cabecalhoPainel('Painel') + (cardMeuBonus(meu) || '<div class="card vazio">Nenhum dado disponível para o seu perfil.</div>');
-    return;
-  }
+  const disp = modulosDisponiveis();
+  let ultimo = null; try { ultimo = localStorage.getItem('modulo'); } catch { /* sem storage */ }
+  if (disp.length === 1 || disp.includes(ultimo)) { irPara(PAINEL_MODULO[disp.includes(ultimo) ? ultimo : disp[0]]); return; }
+  if (disp.length > 1) { irPara('#/modulos'); return; }
+  // Sem acesso aos módulos: só o próprio bônus, se participar de um ciclo
+  const { meu } = await cicloEMeuBonus();
+  el.innerHTML = cabecalhoPainel('Painel') + (cardMeuBonus(meu) || '<div class="card vazio">Nenhum dado disponível para o seu perfil.</div>');
+});
+
+rota('/modulos', async (el) => {
+  const disp = modulosDisponiveis();
+  if (disp.length < 2) { irPara('#/'); return; }
+  const DESC = { kpis: 'Indicadores de desempenho, planos de ação, mapa estratégico e reuniões', metas: 'Metas bonificáveis, scorecard do ciclo, bônus e colaboradores' };
+  const ICONE = { kpis: '▦', metas: '◎' };
+  el.innerHTML = `<div class="escolha-modulo"><h1>Olá, ${esc(estado.usuario.nome.split(' ')[0])}. Qual módulo você quer abrir?</h1>
+    <p class="muted">Dá para trocar a qualquer momento pelo seletor no topo.</p>
+    <div class="escolha-cards">${disp.map((m) => `<a class="card clicavel escolha-card" href="${PAINEL_MODULO[m]}"><span class="escolha-ic" aria-hidden="true">${ICONE[m]}</span>
+      <b>${NOME_MODULO[m]}</b><span class="muted">${DESC[m]}</span></a>`).join('')}</div></div>`;
+});
+
+rota('/kpis', async (el) => {
+  if (!comKpis()) { irPara('#/'); return; }
   const pi = await api('/indicadores/painel');
   let html = cabecalhoPainel('Painel de KPIs');
   // Quem não vê o módulo Metas ainda vê o próprio bônus aqui
