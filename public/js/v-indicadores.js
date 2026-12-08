@@ -374,9 +374,15 @@ rota('/indicadores/:id', async (el, { id }, q) => {
   const editavel = podeEditarDepto(ind.departamento_id, 'kpi.editar'); // ficha e metas por período
   const lancavel = podeEditarDepto(ind.departamento_id, 'kpi.lancar'); // medições e análises
   const planejavel = podeEditarDepto(ind.departamento_id, 'planos.editar');
+  // Navegação entre os KPIs da mesma área (na ordem do código), mantendo a aba aberta — agiliza a análise de uma área
+  const daArea = (await api('/indicadores?departamento_id=' + ind.departamento_id))
+    .sort((a, b) => COMPARA_TEXTO.compare(a.codigo || '~' + a.nome, b.codigo || '~' + b.nome));
+  const pos = daArea.findIndex((x) => x.id === ind.id);
+  const irInd = (x, rotulo, txt) => (x ? `<a href="#/indicadores/${x.id}${q.aba ? '?aba=' + q.aba : ''}" title="${esc((x.codigo ? x.codigo + ' · ' : '') + x.nome)}" aria-label="${rotulo}">${txt}</a>` : `<span class="desab">${txt}</span>`);
+  const navArea = pos >= 0 && daArea.length > 1 ? `<span class="nav-area">${irInd(daArea[pos - 1], 'KPI anterior da área', '‹ anterior')}<span class="muted">${pos + 1} de ${daArea.length}</span>${irInd(daArea[pos + 1], 'Próximo KPI da área', 'próximo ›')}</span>` : '';
   const proximo = (() => { const u = meds[meds.length - 1]?.periodo; if (!u) return new Date().toISOString().slice(0, 7); const [a, m] = u.split('-').map(Number); return m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, '0')}`; })();
   const ult = ind.ultima_medicao;
-  el.innerHTML = `<div class="trilha"><a href="#/indicadores">KPIs</a> / ${esc(ind.departamento)}</div>
+  el.innerHTML = `<div class="trilha trilha-ind"><span><a href="#/indicadores">KPIs</a> / <a href="#/indicadores?departamento_id=${ind.departamento_id}" title="Ver todos os KPIs de ${esc(ind.departamento)}">${esc(ind.departamento)}</a></span>${navArea}</div>
   <div class="cabecalho"><div><h1>${esc(ind.codigo ? ind.codigo + ' · ' : '')}${esc(ind.nome)}</h1><div class="muted">${esc(ind.descricao || '')}</div>
     ${ind.metas?.length ? `<div style="margin-top:6px">${selo('ativo', 'Alimenta metas bonificáveis')} ${ind.metas.map((m) => `<a href="#/metas?ciclo=${m.ciclo_id}">${esc(m.nome)}</a> <span class="muted">(${esc(m.ciclo)}${m.individual ? ', individual' : `, peso ${fmt(m.peso)}%`})</span>`).join(' · ')}</div>` : ''}</div>
     ${editavel ? '<div class="acoes"><button class="btn" id="editar">Editar</button><button class="btn perigo" id="excluir">Excluir</button></div>' : ''}</div>

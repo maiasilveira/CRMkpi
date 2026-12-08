@@ -73,6 +73,9 @@ body.sem-sessao .lateral, body.sem-lateral .lateral, body.sem-sessao .seletor-mo
 .cabecalho { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
 .cabecalho .acoes { display: flex; gap: 8px; flex-wrap: wrap; }
 .trilha { font-size: 13px; color: var(--txt2); margin-bottom: 6px; }
+.trilha-ind { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.nav-area { display: inline-flex; gap: 12px; align-items: center; }
+.nav-area .desab { color: var(--txt2); opacity: .45; }
 
 /* Cartões */
 .card { background: var(--sup); border: 1px solid var(--borda); border-radius: var(--raio); padding: 16px; box-shadow: var(--sombra); margin-bottom: 16px; }
