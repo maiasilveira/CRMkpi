@@ -24,8 +24,10 @@ module.exports = {
     // Envio automático das planilhas de lançamento (e-mail + resumo no Teams): verificação de hora em hora
     const envio = notificacoes ? criarEnvioService(db, core, service, entrada, notificacoes) : null;
     if (envio) agendador?.registrar('envio_planilhas', 60 * 60e3, () => envio.verificarAgendados());
-    app.use('/api/indicadores', rotasIndicadores(service, { entrada, ia, fichas, envio }));
-    app.use('/api/planos', rotasPlanos(service));
+    // Todo o módulo (KPIs, planos de ação, mapa) exige a permissão de ver KPIs
+    const exigirVer = (req, res, next) => { core.exigir('kpi.ver'); next(); };
+    app.use('/api/indicadores', exigirVer, rotasIndicadores(service, { entrada, ia, fichas, envio }));
+    app.use('/api/planos', exigirVer, rotasPlanos(service));
     return { service, entrada, ia, envio, api: service.api };
   },
 };

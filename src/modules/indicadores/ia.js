@@ -109,7 +109,7 @@ function criarIaService(db, core, ind, { cliente } = {}) {
 
   async function sugerir(medicaoId) {
     const ctx = contexto(medicaoId);
-    core.garantirEditar(ctx.i.departamento_id);
+    core.garantirEditar(ctx.i.departamento_id, 'kpi.lancar');
     const base = porHistorico(ctx);
     if (!iaHabilitada()) return { ...base, aviso: 'Assistente de IA desativado: sugestões baseadas apenas no histórico da empresa.' };
     try {

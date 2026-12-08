@@ -7,19 +7,19 @@ rota('/benchmark', async () => { irPara('#/'); });
 rota('/reunioes', async (el) => {
   const lista = await api('/governanca/reunioes');
   el.innerHTML = `<div class="cabecalho"><div><h1>Reuniões de análise crítica</h1><div class="muted">Pauta gerada automaticamente com desvios, planos e pendências — ciclo PDCA</div></div>
-    ${ehGestorOuMais() ? '<button class="btn pri" id="nova">+ Agendar reunião</button>' : ''}</div>
+    ${pode('reunioes.editar') ? '<button class="btn pri" id="nova">+ Agendar reunião</button>' : ''}</div>
   <div class="card"><div class="tabela-wrap"><table><thead><tr><th>Data</th><th>Reunião</th><th>Escopo</th><th>Status</th><th class="num">Encaminhamentos pendentes</th></tr></thead><tbody>
   ${lista.map((r) => `<tr><td>${dataBR(r.data)}</td><td><a href="#/reunioes/${r.id}"><b>${esc(r.titulo)}</b></a></td><td>${esc(r.departamento || 'Corporativa')}</td><td>${selo(r.status)}</td><td class="num">${r.decisoes_pendentes || '—'}</td></tr>`).join('') || '<tr><td colspan="5" class="vazio">Nenhuma reunião</td></tr>'}</tbody></table></div></div>`;
   if ($('#nova', el)) $('#nova', el).onclick = () => abrirModal('Agendar reunião', `<form><div class="campos">
     <label class="largo">Título *<input name="titulo" required placeholder="Ex.: Análise crítica mensal — Operações"></label><label>Data *<input type="date" name="data" required value="${hojeISO()}"></label>
-    <label>Escopo<select name="departamento_id">${ehDiretoria() ? opcoes(estado.departamentos.map((d) => [d.id, d.nome]), '', 'Corporativa (todas as áreas)') : deptoOpcoesEditaveis('', undefined)}</select></label>
+    <label>Escopo<select name="departamento_id">${veTodasAreas() ? opcoes(estado.departamentos.map((d) => [d.id, d.nome]), '', 'Corporativa (todas as áreas)') : deptoOpcoesEditaveis('', undefined, 'reunioes.editar')}</select></label>
     <label class="largo">Participantes<input name="participantes"></label></div><p class="dica">A pauta é gerada automaticamente na criação e pode ser atualizada até a reunião.</p>${rodape('Agendar')}</form>`,
   async (d) => { const r = await api('/governanca/reunioes', { metodo: 'POST', corpo: d }); irPara('#/reunioes/' + r.id); return false; });
 });
 
 rota('/reunioes/:id', async (el, { id }) => {
   const r = await api('/governanca/reunioes/' + id);
-  const editavel = r.departamento_id ? podeEditarDepto(r.departamento_id) : ehDiretoria();
+  const editavel = r.departamento_id ? podeEditarDepto(r.departamento_id, 'reunioes.editar') : (veTodasAreas() && pode('reunioes.editar'));
   const icone = { indicador_desvio: '🔴', indicador_atencao: '🟡', plano_atrasado: '⏰', plano_ineficaz: '↻', eficacia_pendente: '✔', decisao_pendente: '📌', apuracao_pendente: '🗳', metas_risco: '⚠', alteracao_meta: '✎' };
   el.innerHTML = `<div class="trilha"><a href="#/reunioes">Reuniões</a></div>
   <div class="cabecalho"><div><h1>${esc(r.titulo)}</h1><div class="muted">${dataBR(r.data)} · ${esc(r.departamento || 'Corporativa')} · ${selo(r.status)}${r.participantes ? ' · ' + esc(r.participantes) : ''}</div></div>

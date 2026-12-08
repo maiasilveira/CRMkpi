@@ -61,7 +61,7 @@ rota('/metas', async (el, _, q) => {
   const salvarCiclo = (c = {}) => abrirModal(c.id ? 'Editar ciclo' : 'Novo ciclo de metas', formCiclo(c),
     async (d) => { const r = await api('/metas/ciclos' + (c.id ? '/' + c.id : ''), { metodo: c.id ? 'PUT' : 'POST', corpo: d }); irPara('#/metas?ciclo=' + r.id); return false; }, { largo: true });
   if (!ciclos.length) {
-    el.innerHTML = `<div class="cabecalho"><h1>Metas bonificáveis</h1></div><div class="card vazio">Nenhum ciclo cadastrado.${ehDiretoria() ? '<br><br><button class="btn pri" id="nc">+ Criar primeiro ciclo</button>' : ''}</div>`;
+    el.innerHTML = `<div class="cabecalho"><h1>Metas bonificáveis</h1></div><div class="card vazio">Nenhum ciclo cadastrado.${pode('metas.gerir') ? '<br><br><button class="btn pri" id="nc">+ Criar primeiro ciclo</button>' : ''}</div>`;
     if ($('#nc', el)) $('#nc', el).onclick = () => salvarCiclo();
     return;
   }
@@ -73,7 +73,7 @@ rota('/metas', async (el, _, q) => {
   const link = (a) => `#/metas?ciclo=${cid}&aba=${a}`;
   el.innerHTML = `<div class="cabecalho"><h1>Metas bonificáveis</h1>
     <div class="acoes"><select id="selCiclo" aria-label="Ciclo" style="width:auto">${opcoes(ciclos.map((x) => [x.id, `${x.nome} (${rot(x.status)})`]), cid)}</select>
-    ${ehDiretoria() ? `<button class="btn" id="novoCiclo">+ Ciclo</button>${!fechado ? '<button class="btn" id="editCiclo">Regras do ciclo</button>' : ''}
+    ${pode('metas.gerir') ? `<button class="btn" id="novoCiclo">+ Ciclo</button>${!fechado ? '<button class="btn" id="editCiclo">Regras do ciclo</button>' : ''}
       <details class="menu"><summary class="btn">Relatórios ▾</summary><div>
         <a href="/api/metas/ciclos/${cid}/acordo.pdf" target="_blank">Acordo do programa (PDF)</a><a href="/api/metas/ciclos/${cid}/apuracao.pdf" target="_blank">Apuração (PDF)</a>
         <a href="/api/metas/ciclos/${cid}/exportar.csv">Metas por departamento (CSV)</a>${veRemuneracao() ? `<a href="/api/metas/ciclos/${cid}/individuais.csv">Bônus individual (CSV)</a>` : ''}</div></details>
@@ -82,11 +82,11 @@ rota('/metas', async (el, _, q) => {
     <div class="stat"><div class="rot">Ciclo</div><div style="font-weight:600;margin-top:4px">${mesBR(ciclo.inicio)} a ${mesBR(ciclo.fim)} ${selo(ciclo.status)}</div><div class="muted" style="font-size:12px">Nota mínima: ${pct(ciclo.nota_minima)}${ap.congelado ? ' · resultados congelados' : ''}</div></div>
     ${stat('Nota média', pct(ap.totais.nota_media))}
     ${g.definido ? `<div class="stat ${g.atingido ? 'ok' : g.apurado ? 'er' : 'at'}"><div class="rot">Gatilho corporativo</div><div style="font-weight:600;margin-top:4px">${esc(g.descricao || '')} ≥ ${fmt(g.minimo)}</div>
-      <div>${g.apurado ? `Resultado ${fmt(g.resultado)} — ${g.atingido ? 'atingido' : 'NÃO atingido'}` : 'Resultado a apurar'} ${ehDiretoria() && !fechado ? '<button class="link-btn" id="gatilho">informar</button>' : ''}</div></div>`
-    : stat('Bônus-alvo (departamentos)', ehDiretoria() ? moeda(ap.totais.valor_base) : '—')}
-    ${ehDiretoria() ? stat(`Bônus apurado (${pct(ap.totais.pct_pago)})`, moeda(ap.totais.bonus), 'ok') : stat('Departamentos', ap.departamentos.length)}
+      <div>${g.apurado ? `Resultado ${fmt(g.resultado)} — ${g.atingido ? 'atingido' : 'NÃO atingido'}` : 'Resultado a apurar'} ${pode('metas.gerir') && !fechado ? '<button class="link-btn" id="gatilho">informar</button>' : ''}</div></div>`
+    : stat('Bônus-alvo (departamentos)', pode('metas.valores') ? moeda(ap.totais.valor_base) : '—')}
+    ${pode('metas.valores') ? stat(`Bônus apurado (${pct(ap.totais.pct_pago)})`, moeda(ap.totais.bonus), 'ok') : stat('Departamentos', ap.departamentos.length)}
   </div>
-  ${abas([['departamentos', 'Departamentos'], ['individuais', 'Bônus individual'], ...(ehDiretoria() ? [['participantes', 'Participantes']] : []), ['desdobramento', 'Desdobramento']], aba)}
+  ${abas([['departamentos', 'Departamentos'], ['individuais', 'Bônus individual'], ...(pode('metas.gerir') ? [['participantes', 'Participantes']] : []), ['desdobramento', 'Desdobramento']], aba)}
   <div id="conteudo"></div>`;
   $('#selCiclo', el).onchange = (e) => irPara('#/metas?ciclo=' + e.target.value);
   el.addEventListener('click', (e) => { const a = e.target.closest('[data-aba]'); if (a) irPara(link(a.dataset.aba)); });
@@ -104,19 +104,19 @@ rota('/metas', async (el, _, q) => {
   // ---- Departamentos ----
   if (aba === 'departamentos') {
     const todas = await api(`/metas?ciclo_id=${cid}&individuais=todas`);
-    alvo.innerHTML = `${ehDiretoria() && !fechado ? '<div class="rodape-form" style="margin:0 0 12px"><button class="btn pri" id="novaMeta">+ Nova meta de departamento</button></div>' : ''}
+    alvo.innerHTML = `${pode('metas.gerir') && !fechado ? '<div class="rodape-form" style="margin:0 0 12px"><button class="btn pri" id="novaMeta">+ Nova meta de departamento</button></div>' : ''}
     ${ap.departamentos.map((d) => {
     const aberto = !fechado && d.status_apuracao === 'aberto';
     return `<div class="card"><div class="depto-topo"><div><h2 style="margin:0">${esc(d.departamento)} ${selo(d.status_apuracao)}</h2>
-      <div class="muted" style="font-size:13px">Pesos: ${fmt(d.peso_total)}% ${d.pesos_validos ? '' : selo('desvio', 'soma ≠ 100%')}${ehDiretoria() ? ` · Bônus-alvo ${moeda(d.valor_base)}` : ''} ${d.aprovado_por ? '· aprovado por ' + esc(d.aprovado_por) + ' em ' + dataBR(d.aprovado_em) : ''}</div></div>
-      <div style="text-align:right"><div class="nota-grande" style="color:${d.elegivel ? 'var(--ok)' : 'var(--er)'}">${pct(d.nota)}</div>${ehDiretoria() ? `<div><b>${moeda(d.bonus)}</b></div>` : ''}
+      <div class="muted" style="font-size:13px">Pesos: ${fmt(d.peso_total)}% ${d.pesos_validos ? '' : selo('desvio', 'soma ≠ 100%')}${pode('metas.valores') ? ` · Bônus-alvo ${moeda(d.valor_base)}` : ''} ${d.aprovado_por ? '· aprovado por ' + esc(d.aprovado_por) + ' em ' + dataBR(d.aprovado_em) : ''}</div></div>
+      <div style="text-align:right"><div class="nota-grande" style="color:${d.elegivel ? 'var(--ok)' : 'var(--er)'}">${pct(d.nota)}</div>${pode('metas.valores') ? `<div><b>${moeda(d.bonus)}</b></div>` : ''}
         ${d.elegivel ? '' : selo('desvio', 'abaixo da nota mínima')} ${d.bloqueado_gatilho ? selo('desvio', 'gatilho corporativo') : ''}</div></div>
-    ${tabelaMetas(d.metas, { editavel: ehDiretoria() && aberto, lancavel: aberto && podeEditarDepto(d.departamento_id) })}
-    ${!fechado ? `<div class="linha-acoes" style="margin-top:10px">${aberto && ehDiretoria() ? `<button class="btn peq" data-bonus="${d.departamento_id}">Definir bônus-alvo</button>` : ''}
-      ${aberto && podeEditarDepto(d.departamento_id) ? `<button class="btn peq pri" data-trans="submeter" data-depto="${d.departamento_id}">Submeter apuração</button>` : ''}
+    ${tabelaMetas(d.metas, { editavel: podeEditarDepto(d.departamento_id, 'metas.gerir') && aberto, lancavel: aberto && podeEditarDepto(d.departamento_id, 'metas.lancar') })}
+    ${!fechado ? `<div class="linha-acoes" style="margin-top:10px">${aberto && podeEditarDepto(d.departamento_id, 'metas.gerir') && pode('metas.valores') ? `<button class="btn peq" data-bonus="${d.departamento_id}">Definir bônus-alvo</button>` : ''}
+      ${aberto && podeEditarDepto(d.departamento_id, 'metas.lancar') ? `<button class="btn peq pri" data-trans="submeter" data-depto="${d.departamento_id}">Submeter apuração</button>` : ''}
       <button class="btn peq" data-simular="${d.departamento_id}">Simular</button>
-      ${d.status_apuracao === 'submetido' && ehDiretoria() ? `<button class="btn peq pri" data-trans="aprovar" data-depto="${d.departamento_id}">Aprovar</button>` : ''}
-      ${d.status_apuracao !== 'aberto' && ehDiretoria() ? `<button class="btn peq" data-trans="reabrir" data-depto="${d.departamento_id}">Reabrir</button>` : ''}</div>` : ''}
+      ${d.status_apuracao === 'submetido' && podeEditarDepto(d.departamento_id, 'metas.gerir') ? `<button class="btn peq pri" data-trans="aprovar" data-depto="${d.departamento_id}">Aprovar</button>` : ''}
+      ${d.status_apuracao !== 'aberto' && podeEditarDepto(d.departamento_id, 'metas.gerir') ? `<button class="btn peq" data-trans="reabrir" data-depto="${d.departamento_id}">Reabrir</button>` : ''}</div>` : ''}
     </div>`;
   }).join('') || '<div class="card vazio">Nenhuma meta neste ciclo.</div>'}`;
     const doDepto = ap.departamentos.flatMap((d) => d.metas);
@@ -147,15 +147,15 @@ rota('/metas', async (el, _, q) => {
 
   // ---- Bônus individual ----
   if (aba === 'individuais') {
-    const [lista, colabs, metasInd] = await Promise.all([api(`/metas/ciclos/${cid}/individuais`), ehGestorOuMais() ? api('/metas/colaboradores') : [], api(`/metas?ciclo_id=${cid}&individuais=1`)]);
+    const [lista, colabs, metasInd] = await Promise.all([api(`/metas/ciclos/${cid}/individuais`), podeAlguma('metas.lancar', 'metas.gerir') ? api('/metas/colaboradores') : [], api(`/metas?ciclo_id=${cid}&individuais=1`)]);
     const todas = await api(`/metas?ciclo_id=${cid}&individuais=todas`);
-    alvo.innerHTML = `<div class="card"><div class="depto-topo"><h2 style="margin:0">Bônus individual</h2>${ehGestorOuMais() && !fechado ? '<button class="btn pri peq" id="novaInd">+ Meta individual</button>' : ''}</div>
+    alvo.innerHTML = `<div class="card"><div class="depto-topo"><h2 style="margin:0">Bônus individual</h2>${pode('metas.lancar') && !fechado ? '<button class="btn pri peq" id="novaInd">+ Meta individual</button>' : ''}</div>
       <p class="dica">Nota final = ${fmt(ciclo.peso_departamento_padrao, 0)}% nota do departamento + ${fmt(100 - ciclo.peso_departamento_padrao, 0)}% metas individuais (se houver). Bônus = salário × múltiplo × pró-rata × nota final × (1 − redutores).</p>
       <div class="tabela-wrap"><table><thead><tr><th>Colaborador</th><th>Departamento</th><th class="num">Meses</th><th class="num">Nota depto</th><th class="num">Nota indiv.</th><th class="num">Nota final</th><th class="num">Redutor</th>${veRemuneracao() ? '<th class="num">Bônus-alvo</th><th class="num">Bônus</th>' : ''}<th>Observações</th></tr></thead><tbody>
       ${lista.map((i) => `<tr><td><b>${esc(i.nome)}</b><div class="muted" style="font-size:12px">${esc(i.matricula)}</div></td><td>${esc(i.departamento)}</td><td class="num">${i.meses_elegiveis}/${i.meses_ciclo}</td>
         <td class="num">${pct(i.nota_departamento)}</td><td class="num">${pct(i.nota_individual)}${i.pesos_individuais_validos ? '' : ' ⚠'}</td><td class="num"><b>${pct(i.nota_final)}</b></td><td class="num">${i.redutor_pct ? pct(i.redutor_pct) : '—'}</td>
-        ${veRemuneracao() ? `<td class="num">${moeda(i.bonus_alvo)}</td><td class="num"><b>${moeda(i.bonus)}</b></td>` : ''}<td class="muted" style="font-size:12px">${esc(i.motivos.join('; '))}</td></tr>`).join('') || `<tr><td colspan="10" class="vazio">Nenhum participante no ciclo${ehDiretoria() ? ' — inclua na aba Participantes' : ''}</td></tr>`}</tbody></table></div></div>
-      <div class="card"><h2>Metas individuais</h2>${tabelaMetas(metasInd.map((m) => ({ ...m, nome: `${m.colaborador}: ${m.nome}` })), { editavel: !fechado && ehGestorOuMais(), lancavel: !fechado && ehGestorOuMais() })}</div>`;
+        ${veRemuneracao() ? `<td class="num">${moeda(i.bonus_alvo)}</td><td class="num"><b>${moeda(i.bonus)}</b></td>` : ''}<td class="muted" style="font-size:12px">${esc(i.motivos.join('; '))}</td></tr>`).join('') || `<tr><td colspan="10" class="vazio">Nenhum participante no ciclo${pode('metas.gerir') ? ' — inclua na aba Participantes' : ''}</td></tr>`}</tbody></table></div></div>
+      <div class="card"><h2>Metas individuais</h2>${tabelaMetas(metasInd.map((m) => ({ ...m, nome: `${m.colaborador}: ${m.nome}` })), { editavel: !fechado && pode('metas.lancar'), lancavel: !fechado && pode('metas.lancar') })}</div>`;
     const abrirInd = (m = {}) => { const c = abrirModal(m.id ? 'Editar meta individual' : 'Nova meta individual', formMeta(m, ciclo, inds, todas, { individual: true, colaboradores: colabs }),
       async (d) => { const r = await api('/metas' + (m.id ? '/' + m.id : ''), { metodo: m.id ? 'PUT' : 'POST', corpo: { ...d, ciclo_id: cid } }); if (r.alteracao_pendente) toast('Alteração enviada para aprovação'); }, { largo: true }); ligarFormMeta(c); };
     if ($('#novaInd', alvo)) $('#novaInd', alvo).onclick = () => abrirInd();
@@ -214,7 +214,7 @@ function abrirSimulacao(d, cid) {
   const corpo = abrirModal(`Simulação "e se" — ${d.departamento}`, `<form id="fSim"><p class="muted" style="margin-top:0">Altere os resultados para ver o impacto na nota e no bônus. Nada é gravado.</p>
     <div class="tabela-wrap"><table><thead><tr><th>Meta</th><th class="num">Peso</th><th>Resultado simulado</th><th class="num">Atingimento</th></tr></thead><tbody>
     ${d.metas.map((m) => `<tr><td>${esc(m.nome)}</td><td class="num">${fmt(m.peso)}%</td><td><input type="number" step="any" name="${m.id}" value="${m.valor_apurado ?? ''}" aria-label="Resultado de ${esc(m.nome)}"></td><td class="num" data-at="${m.id}">${pct(m.atingimento)}</td></tr>`).join('')}
-    </tbody></table></div><div class="resumo-meta" style="margin-top:12px"><div>Nota simulada<b id="simNota">${pct(d.nota)}</b></div>${ehDiretoria() ? `<div>Bônus simulado<b id="simBonus">${moeda(d.bonus)}</b></div>` : ''}</div>
+    </tbody></table></div><div class="resumo-meta" style="margin-top:12px"><div>Nota simulada<b id="simNota">${pct(d.nota)}</b></div>${pode('metas.valores') ? `<div>Bônus simulado<b id="simBonus">${moeda(d.bonus)}</b></div>` : ''}</div>
     <div class="rodape-form"><button type="button" class="btn" data-fechar>Fechar</button></div></form>`);
   $('#fSim', corpo).addEventListener('submit', (ev) => ev.preventDefault());
   $('#fSim', corpo).addEventListener('input', tentar(async (ev) => {
@@ -233,7 +233,7 @@ rota('/metas/alteracoes', async (el, _, q) => {
   el.innerHTML = `<div class="cabecalho"><div><h1>Alterações de metas</h1><div class="muted">Histórico de versões das regras e aprovações pendentes</div></div>
     <select id="st" aria-label="Status" style="width:auto">${opcoes([['pendente', 'Pendentes'], ['aprovada', 'Aprovadas'], ['rejeitada', 'Rejeitadas'], ['aplicada', 'Aplicadas (planejamento)'], ['', 'Todas']], status)}</select></div>
   <div class="card">${lista.map((a) => `<div class="versao"><div class="depto-topo" style="margin:0"><div><b>${esc(a.meta)}</b> <span class="muted">— ${esc(a.departamento)}</span> ${selo(a.status)}</div>
-    ${a.status === 'pendente' && ehDiretoria() ? `<div class="linha-acoes"><button class="btn peq pri" data-aprovar="${a.id}">Aprovar</button><button class="btn peq" data-rejeitar="${a.id}">Rejeitar</button></div>` : ''}</div>
+    ${a.status === 'pendente' && pode('metas.gerir') ? `<div class="linha-acoes"><button class="btn peq pri" data-aprovar="${a.id}">Aprovar</button><button class="btn peq" data-rejeitar="${a.id}">Rejeitar</button></div>` : ''}</div>
     <ul>${Object.keys(a.propostos).map((k) => `<li>${esc(campo(k))}: ${esc(a.anteriores?.[k] ?? '—')} → <b>${esc(a.propostos[k] ?? '—')}</b></li>`).join('')}</ul>
     <div class="muted" style="font-size:12px">Solicitado por ${esc(a.solicitado_por || '—')} em ${dataHoraBR(a.criado_em)}${a.decidido_por ? ` · decidido por ${esc(a.decidido_por)} em ${dataHoraBR(a.decidido_em)}` : ''}</div>
     ${a.justificativa ? `<div class="causa"><b>Justificativa:</b> ${esc(a.justificativa)}</div>` : ''}${a.motivo_decisao ? `<div class="causa"><b>Decisão:</b> ${esc(a.motivo_decisao)}</div>` : ''}</div>`).join('') || vazio('Nenhuma alteração')}</div>`;
@@ -250,12 +250,12 @@ rota('/metas/alteracoes', async (el, _, q) => {
 rota('/colaboradores', async (el, _, q) => {
   const lista = await api('/metas/colaboradores?' + qs({ ...q, todos: q.todos ? 1 : '' }));
   el.innerHTML = `<div class="cabecalho"><div><h1>Colaboradores</h1><div class="muted">Base para metas individuais e cálculo de bônus</div></div>
-    ${ehDiretoria() ? '<div class="acoes"><button class="btn" id="importar">Importar planilha</button><button class="btn pri" id="novo">+ Colaborador</button></div>' : ''}</div>
+    ${pode('metas.gerir') ? '<div class="acoes"><button class="btn" id="importar">Importar planilha</button><button class="btn pri" id="novo">+ Colaborador</button></div>' : ''}</div>
   <div class="card"><form class="filtros" id="filtros"><label>Departamento<select name="departamento_id">${deptoOpcoes(q.departamento_id, 'Todos')}</select></label>
     <label class="check"><input type="checkbox" name="todos" ${q.todos ? 'checked' : ''}> Incluir inativos</label></form>
   <div class="tabela-wrap"><table><thead><tr><th>Matrícula</th><th>Nome</th><th>Departamento</th><th>Cargo</th>${veRemuneracao() ? '<th class="num">Salário</th>' : ''}<th>Admissão</th><th>Desligamento</th><th></th></tr></thead><tbody>
   ${lista.map((c) => `<tr><td>${esc(c.matricula)}</td><td><b>${esc(c.nome)}</b><div class="muted" style="font-size:12px">${esc(c.email || '')}</div></td><td>${esc(c.departamento)}</td><td>${esc(c.cargo || '—')}</td>
-    ${veRemuneracao() ? `<td class="num">${moeda(c.salario)}</td>` : ''}<td>${dataBR(c.admissao)}</td><td>${dataBR(c.desligamento)}</td><td>${ehDiretoria() ? `<button class="btn peq" data-edit="${c.id}">Editar</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="vazio">Nenhum colaborador</td></tr>'}</tbody></table></div></div>`;
+    ${veRemuneracao() ? `<td class="num">${moeda(c.salario)}</td>` : ''}<td>${dataBR(c.admissao)}</td><td>${dataBR(c.desligamento)}</td><td>${pode('metas.gerir') ? `<button class="btn peq" data-edit="${c.id}">Editar</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="vazio">Nenhum colaborador</td></tr>'}</tbody></table></div></div>`;
   $('#filtros', el).addEventListener('change', (e) => { const d = dadosForm(e.currentTarget); irPara('#/colaboradores?' + qs({ departamento_id: d.departamento_id, todos: d.todos ? 1 : '' })); });
   const form = (c = {}) => abrirModal(c.id ? 'Editar colaborador' : 'Novo colaborador', `<form><div class="campos">
     <label>Matrícula *<input name="matricula" required value="${esc(c.matricula)}"></label><label class="largo">Nome *<input name="nome" required value="${esc(c.nome)}"></label>

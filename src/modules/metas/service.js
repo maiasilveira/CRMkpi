@@ -23,7 +23,7 @@ function criarMetasService(db, core, fonteIndicadores = null) {
   const listarCiclos = () => db.prepare('SELECT id, nome, inicio, fim, status, nota_minima, encerrado_em FROM met_ciclos ORDER BY inicio DESC, id DESC').all();
 
   function salvarCiclo(d, id) {
-    core.exigirPerfil('diretoria');
+    core.exigir('metas.gerir');
     const atual = id ? obterCiclo(id) : null;
     if (atual) E.exigir(atual.status !== 'encerrado', 'Ciclo encerrado não pode ser alterado');
     const c = {
@@ -130,7 +130,7 @@ function criarMetasService(db, core, fonteIndicadores = null) {
   function salvarMeta(dados, id) {
     const m = normalizarMeta(dados);
     // Metas de departamento: diretoria. Metas individuais: também o gestor do departamento.
-    if (m.colaborador_id) core.garantirEditar(m.departamento_id); else core.exigirPerfil('diretoria');
+    core.garantirEditar(m.departamento_id, m.colaborador_id ? 'metas.lancar' : 'metas.gerir');
     let atual = null;
     if (id) {
       atual = obterMeta(id);
@@ -171,7 +171,7 @@ function criarMetasService(db, core, fonteIndicadores = null) {
 
   function excluirMeta(id) {
     const m = obterMeta(id);
-    if (m.colaborador_id) core.garantirEditar(m.departamento_id); else core.exigirPerfil('diretoria');
+    core.garantirEditar(m.departamento_id, m.colaborador_id ? 'metas.lancar' : 'metas.gerir');
     const c = garantirEditavel(m.ciclo_id, m.departamento_id);
     E.exigir(c.status === 'planejamento' || m.colaborador_id, 'Metas de departamento só podem ser excluídas com o ciclo em planejamento');
     db.prepare('DELETE FROM met_metas WHERE id=?').run(id);
@@ -189,7 +189,7 @@ function criarMetasService(db, core, fonteIndicadores = null) {
       .map((a) => ({ ...a, anteriores: a.anteriores ? JSON.parse(a.anteriores) : null, propostos: JSON.parse(a.propostos) }));
   }
   function decidirAlteracao(id, aprovar, motivo) {
-    core.exigirPerfil('diretoria');
+    core.exigir('metas.gerir');
     const a = db.prepare('SELECT * FROM met_alteracoes WHERE id=?').get(id);
     if (!a) throw new E.NaoEncontrado('Alteração');
     E.exigir(a.status === 'pendente', 'Esta alteração já foi decidida');
@@ -221,7 +221,7 @@ function criarMetasService(db, core, fonteIndicadores = null) {
   // ---------------- Resultados ----------------
   function registrarResultado(metaId, d) {
     const m = obterMeta(metaId);
-    core.garantirEditar(m.departamento_id);
+    core.garantirEditar(m.departamento_id, 'metas.lancar');
     const c = garantirEditavel(m.ciclo_id, m.departamento_id);
     E.exigir(m.fonte === 'manual', 'Meta vinculada a indicador: o resultado vem automaticamente do módulo Indicadores');
     const periodo = E.periodo(d.periodo);
@@ -236,7 +236,7 @@ function criarMetasService(db, core, fonteIndicadores = null) {
 
   function excluirResultado(metaId, periodo) {
     const m = obterMeta(metaId);
-    core.garantirEditar(m.departamento_id);
+    core.garantirEditar(m.departamento_id, 'metas.lancar');
     garantirEditavel(m.ciclo_id, m.departamento_id);
     db.prepare('DELETE FROM met_resultados WHERE meta_id=? AND periodo=?').run(metaId, periodo);
     audit('resultado', metaId, 'excluir', { periodo });
@@ -340,7 +340,8 @@ function criarMetasService(db, core, fonteIndicadores = null) {
 
   // ---------------- Bônus e aprovação ----------------
   function definirBonus(cicloId, deptoId, d) {
-    core.exigirPerfil('diretoria');
+    core.garantirEditar(deptoId, 'metas.gerir');
+    core.exigir('metas.valores');
     garantirEditavel(cicloId, deptoId);
     core.obterDepartamento(deptoId);
     const valor = E.numero(d.valor_base, 'valor_base', { obrigatorio: true });
@@ -358,7 +359,7 @@ function criarMetasService(db, core, fonteIndicadores = null) {
     const b = statusBonus(cicloId, deptoId);
     const fluxo = { submeter: ['aberto', 'submetido'], aprovar: ['submetido', 'aprovado'], reabrir: [null, 'aberto'] };
     E.exigir(fluxo[acao], 'Ação inválida (use submeter, aprovar ou reabrir)');
-    if (acao === 'submeter') core.garantirEditar(deptoId); else core.exigirPerfil('diretoria');
+    core.garantirEditar(deptoId, acao === 'submeter' ? 'metas.lancar' : 'metas.gerir');
     const [de, para] = fluxo[acao];
     if (de) E.exigir(b.status === de, `Só é possível ${acao} uma apuração com status "${de}" (atual: "${b.status}")`);
     if (acao === 'submeter') {
@@ -375,7 +376,7 @@ function criarMetasService(db, core, fonteIndicadores = null) {
   }
 
   function encerrarCiclo(cicloId) {
-    core.exigirPerfil('diretoria');
+    core.exigir('metas.gerir');
     const ciclo = obterCiclo(cicloId);
     E.exigir(ciclo.status !== 'encerrado', 'Ciclo já encerrado');
     const ap = apurarCiclo(cicloId);
@@ -406,7 +407,7 @@ function criarMetasService(db, core, fonteIndicadores = null) {
   }
 
   function exportarCsv(cicloId) {
-    core.exigirPerfil('diretoria');
+    core.exigir('metas.gerir');
     const ap = apurarCiclo(cicloId);
     const esc = (v) => { const s = v === null || v === undefined ? '' : String(v); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     const linhas = [['Departamento', 'Meta', 'Peso', 'Gatilho', 'Alvo', 'Superação', 'Resultado', 'Atingimento %', 'Contribuição', 'Nota Depto', 'Bônus Base', 'Bônus Calculado', 'Status Apuração']];

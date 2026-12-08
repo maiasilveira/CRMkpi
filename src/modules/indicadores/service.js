@@ -64,7 +64,7 @@ function criarIndicadoresService(db, core) {
     if (ind.tipo === 'calculado') validarFormula(ind);
     else ind.formula_calculo = null;
     core.obterDepartamento(ind.departamento_id);
-    core.garantirEditar(ind.departamento_id);
+    core.garantirEditar(ind.departamento_id, 'kpi.editar');
     const erros = calc.validarFaixa(ind);
     if (erros.length) throw new E.ErroValidacao(erros.join('; '));
     return ind;
@@ -90,7 +90,10 @@ function criarIndicadoresService(db, core) {
   /** Filtro "contém", sem diferenciar maiúsculas/minúsculas. */
   const contem = (t) => `%${String(t).trim().toLowerCase()}%`;
 
-  function listar({ departamento_id, status, todos, responsavel } = {}) {
+  /** Metas bonificáveis (ciclos não encerrados) ligadas a cada indicador — informado pelo módulo Metas, se ativo e se o usuário vê metas. */
+  const metasLigadas = () => (core.metasPorIndicador && core.tem('metas.ver') ? core.metasPorIndicador() : null);
+
+  function listar({ departamento_id, status, todos, responsavel, grupo } = {}) {
     const cond = []; const args = [];
     if (responsavel) { cond.push('LOWER(COALESCE(i.responsavel, \'\')) LIKE ?'); args.push(contem(responsavel)); }
     if (!todos) cond.push('i.ativo = 1');
@@ -100,7 +103,12 @@ function criarIndicadoresService(db, core) {
     const lista = db.prepare(`SELECT i.*, d.nome AS departamento FROM ind_indicadores i
         JOIN departamentos d ON d.id = i.departamento_id
         ${cond.length ? 'WHERE ' + cond.join(' AND ') : ''} ORDER BY d.nome, i.nome`).all(...args).map(enriquecer);
-    return status ? lista.filter((i) => (i.ultima_medicao?.status || 'sem_medicao') === status) : lista;
+    const mapa = metasLigadas();
+    let saida = mapa ? lista.map((i) => ({ ...i, metas: mapa.get(i.id) || [] })) : lista;
+    // grupo: "meta" = ligados a metas bonificáveis; "kpi" = só acompanhamento (sem meta ligada)
+    if (mapa && grupo === 'meta') saida = saida.filter((i) => i.metas.length);
+    if (mapa && grupo === 'kpi') saida = saida.filter((i) => !i.metas.length);
+    return status ? saida.filter((i) => (i.ultima_medicao?.status || 'sem_medicao') === status) : saida;
   }
 
   function obter(id) {
@@ -108,7 +116,8 @@ function criarIndicadoresService(db, core) {
         JOIN departamentos d ON d.id = i.departamento_id WHERE i.id = ?`).get(id);
     if (!ind) throw new E.NaoEncontrado('Indicador');
     core.garantirVer(ind.departamento_id);
-    return enriquecer(ind);
+    const mapa = metasLigadas();
+    return mapa ? { ...enriquecer(ind), metas: mapa.get(ind.id) || [] } : enriquecer(ind);
   }
 
   function salvar(dados, id) {
@@ -121,7 +130,7 @@ function criarIndicadoresService(db, core) {
     const campos = Object.keys(ind);
     if (id) {
       const antes = db.prepare('SELECT * FROM ind_indicadores WHERE id=?').get(id);
-      core.garantirEditar(obter(id).departamento_id);
+      core.garantirEditar(obter(id).departamento_id, 'kpi.editar');
       const mudouRegra = ['meta', 'limite_inferior', 'limite_superior', 'polaridade', 'formula_calculo'].some((c) => antes[c] !== ind[c]);
       const temMedicoes = db.prepare('SELECT COUNT(*) n FROM ind_medicoes WHERE indicador_id=?').get(id).n > 0;
       const justificativa = E.texto(dados.justificativa, 'justificativa');
@@ -146,7 +155,7 @@ function criarIndicadoresService(db, core) {
   }
 
   function excluir(id) {
-    core.garantirEditar(obter(id).departamento_id);
+    core.garantirEditar(obter(id).departamento_id, 'kpi.editar');
     db.prepare('DELETE FROM ind_indicadores WHERE id=?').run(id);
     audit('indicador', id, 'excluir');
   }
@@ -170,7 +179,7 @@ function criarIndicadoresService(db, core) {
 
   function registrarMedicao(indicadorId, dados, { interno = false } = {}) {
     const indBase = obter(indicadorId);
-    core.garantirEditar(indBase.departamento_id);
+    core.garantirEditar(indBase.departamento_id, 'kpi.lancar');
     E.exigir(interno || indBase.tipo !== 'calculado', 'Indicador calculado: o valor é obtido automaticamente pela fórmula');
     const periodo = E.periodo(dados.periodo);
     // Realizado e Base informados: o % é calculado pela forma do indicador (razão, variação ou redução); senão, valor direto
@@ -209,7 +218,7 @@ function criarIndicadoresService(db, core) {
   function excluirMedicao(medicaoId) {
     const m = db.prepare('SELECT id, indicador_id FROM ind_medicoes WHERE id=?').get(medicaoId);
     if (!m) throw new E.NaoEncontrado('Medição');
-    core.garantirEditar(obter(m.indicador_id).departamento_id);
+    core.garantirEditar(obter(m.indicador_id).departamento_id, 'kpi.lancar');
     db.prepare('DELETE FROM ind_medicoes WHERE id=?').run(medicaoId);
     audit('medicao', medicaoId, 'excluir');
   }
@@ -277,7 +286,7 @@ function criarIndicadoresService(db, core) {
   function registrarAnalise(medicaoId, dados) {
     const med = db.prepare('SELECT * FROM ind_medicoes WHERE id=?').get(medicaoId);
     if (!med) throw new E.NaoEncontrado('Medição');
-    core.garantirEditar(obter(med.indicador_id).departamento_id);
+    core.garantirEditar(obter(med.indicador_id).departamento_id, 'kpi.lancar');
     const tecnica = E.umDe(dados.tecnica, 'tecnica', TECNICAS);
     const conteudo = validarConteudo(tecnica, dados.conteudo);
     const causa = E.texto(dados.causa_raiz, 'causa_raiz')
@@ -292,7 +301,7 @@ function criarIndicadoresService(db, core) {
   }
 
   function excluirAnalise(id) {
-    core.garantirEditar(obter(obterAnalise(id).indicador_id).departamento_id);
+    core.garantirEditar(obter(obterAnalise(id).indicador_id).departamento_id, 'kpi.lancar');
     db.prepare('DELETE FROM ind_analises WHERE id=?').run(id);
     audit('analise', id, 'excluir');
   }
@@ -369,7 +378,7 @@ function criarIndicadoresService(db, core) {
 
   function criarPlano(dados) {
     const indicadorId = E.numero(dados.indicador_id, 'indicador_id', { obrigatorio: true });
-    core.garantirEditar(obter(indicadorId).departamento_id);
+    core.garantirEditar(obter(indicadorId).departamento_id, 'planos.editar');
     const analiseId = E.numero(dados.analise_id, 'analise_id');
     if (analiseId) {
       const a = obterAnalise(analiseId);
@@ -391,7 +400,7 @@ function criarIndicadoresService(db, core) {
 
   function atualizarPlano(id, dados) {
     const p = obterPlano(id);
-    core.garantirEditar(p.departamento_id);
+    core.garantirEditar(p.departamento_id, 'planos.editar');
     const status = E.umDe(dados.status, 'status', STATUS_PLANO, p.status);
     const eficacia = E.umDe(dados.eficacia, 'eficacia', EFICACIA, p.eficacia || 'pendente');
     if (eficacia !== 'pendente') E.exigir(status === 'concluido', 'A verificação de eficácia só pode ser registrada em planos concluídos');
@@ -411,7 +420,7 @@ function criarIndicadoresService(db, core) {
   }
 
   function excluirPlano(id) {
-    core.garantirEditar(obterPlano(id).departamento_id);
+    core.garantirEditar(obterPlano(id).departamento_id, 'planos.editar');
     db.prepare('DELETE FROM ind_planos WHERE id=?').run(id);
     audit('plano', id, 'excluir');
   }
@@ -424,7 +433,7 @@ function criarIndicadoresService(db, core) {
 
   function adicionarAcao(planoId, dados) {
     const p = obterPlano(planoId);
-    core.garantirEditar(p.departamento_id);
+    core.garantirEditar(p.departamento_id, 'planos.editar');
     E.exigir(!['concluido', 'cancelado'].includes(p.status), 'Plano encerrado não aceita novas ações');
     const id = inserirAcao(planoId, normalizarAcao(dados));
     if (p.status === 'aberto') db.prepare(`UPDATE ind_planos SET status='em_andamento' WHERE id=?`).run(planoId);
@@ -440,7 +449,7 @@ function criarIndicadoresService(db, core) {
     const u = usuarioAtual();
     const ehResponsavel = u && atual.quem && atual.quem.toLowerCase().includes(u.nome.toLowerCase());
     if (ehResponsavel) dados = { status: dados.status };
-    else core.garantirEditar(pl.departamento_id);
+    else core.garantirEditar(pl.departamento_id, 'planos.editar');
     const a = normalizarAcao({ ...atual, ...dados });
     const concluidaEm = a.status === 'concluida' ? (atual.concluida_em || hoje()) : null;
     db.prepare(`UPDATE ind_acoes SET o_que=?, por_que=?, onde=?, quando=?, quem=?, como=?, quanto=?, status=?, concluida_em=? WHERE id=?`)
@@ -454,7 +463,7 @@ function criarIndicadoresService(db, core) {
   function excluirAcao(acaoId) {
     const atual = db.prepare('SELECT * FROM ind_acoes WHERE id=?').get(acaoId);
     if (!atual) throw new E.NaoEncontrado('Ação');
-    core.garantirEditar(obterPlano(atual.plano_id).departamento_id);
+    core.garantirEditar(obterPlano(atual.plano_id).departamento_id, 'planos.editar');
     db.prepare('DELETE FROM ind_acoes WHERE id=?').run(acaoId);
     audit('acao', acaoId, 'excluir');
     return obterPlano(atual.plano_id);
@@ -518,7 +527,7 @@ function criarIndicadoresService(db, core) {
   }
   function salvarMetaPeriodo(indicadorId, d) {
     const ind = obter(indicadorId);
-    core.garantirEditar(ind.departamento_id);
+    core.garantirEditar(ind.departamento_id, 'kpi.editar');
     const periodo = E.periodo(d.periodo);
     const mp = { polaridade: ind.polaridade, meta: E.numero(d.meta, 'meta', { obrigatorio: true }),
       limite_inferior: E.numero(d.limite_inferior, 'limite_inferior'), limite_superior: E.numero(d.limite_superior, 'limite_superior') };
@@ -534,7 +543,7 @@ function criarIndicadoresService(db, core) {
     return listarMetasPeriodo(indicadorId);
   }
   function excluirMetaPeriodo(indicadorId, periodo) {
-    core.garantirEditar(obter(indicadorId).departamento_id);
+    core.garantirEditar(obter(indicadorId).departamento_id, 'kpi.editar');
     db.prepare('DELETE FROM ind_metas_periodo WHERE indicador_id=? AND periodo=?').run(indicadorId, periodo);
     return listarMetasPeriodo(indicadorId);
   }
@@ -568,7 +577,7 @@ function criarIndicadoresService(db, core) {
 
   /** Substitui a lista de perspectivas. Itens com "chave" mantêm a chave (renomear/reordenar); sem chave, são novos. */
   function salvarPerspectivas(d) {
-    core.exigirPerfil();
+    core.exigir('admin.config');
     const entrada = Array.isArray(d) ? d : d?.perspectivas;
     E.exigir(Array.isArray(entrada) && entrada.length, 'Informe ao menos uma perspectiva');
     E.exigir(entrada.length <= MAX_PERSPECTIVAS, `Máximo de ${MAX_PERSPECTIVAS} perspectivas`);
@@ -609,7 +618,7 @@ function criarIndicadoresService(db, core) {
 
   // ---------------- Mapa estratégico (BSC) ----------------
   function salvarObjetivo(d, id) {
-    core.exigirPerfil('diretoria');
+    core.exigir('kpi.estrategia');
     const o = { perspectiva: E.umDe(d.perspectiva, 'perspectiva', chavesPerspectivas()), nome: E.texto(d.nome, 'nome', { obrigatorio: true }),
       descricao: E.texto(d.descricao, 'descricao'), ordem: E.numero(d.ordem, 'ordem') ?? 0 };
     let oid = id;
@@ -622,7 +631,7 @@ function criarIndicadoresService(db, core) {
     audit('objetivo', oid, id ? 'atualizar' : 'criar', o);
     return mapaEstrategico();
   }
-  function excluirObjetivo(id) { core.exigirPerfil('diretoria'); db.prepare('DELETE FROM ind_objetivos WHERE id=?').run(id); audit('objetivo', id, 'excluir'); }
+  function excluirObjetivo(id) { core.exigir('kpi.estrategia'); db.prepare('DELETE FROM ind_objetivos WHERE id=?').run(id); audit('objetivo', id, 'excluir'); }
   function mapaEstrategico() {
     const inds = listar();
     const objetivos = db.prepare('SELECT * FROM ind_objetivos ORDER BY ordem, id').all().map((o) => {
@@ -685,6 +694,8 @@ function criarIndicadoresService(db, core) {
         com_atraso: planos.filter((p) => p.acoes_atrasadas > 0 && !['concluido', 'cancelado'].includes(p.status)).length,
       },
       por_departamento: Object.values(porDepartamento),
+      // indicadores que alimentam metas bonificáveis (null = módulo Metas inativo ou usuário sem acesso a metas)
+      ligados_metas: metasLigadas() ? inds.filter((i) => i.metas?.length).length : null,
       alertas,
     };
   }

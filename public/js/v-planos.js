@@ -25,7 +25,7 @@ rota('/planos', async (el, _, q) => {
 
 rota('/planos/:id', async (el, { id }) => {
   const p = await api('/planos/' + id);
-  const editavel = podeEditarDepto(p.departamento_id);
+  const editavel = podeEditarDepto(p.departamento_id, 'planos.editar');
   const encerrado = ['concluido', 'cancelado'].includes(p.status);
   const souResponsavel = (a) => a.quem && a.quem.toLowerCase().includes(estado.usuario.nome.toLowerCase());
   el.innerHTML = `<div class="trilha"><a href="#/planos">Planos de ação</a> / <a href="#/indicadores/${p.indicador_id}">${esc(p.indicador)}</a></div>

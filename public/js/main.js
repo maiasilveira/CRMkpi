@@ -4,21 +4,22 @@
 function montarNav() {
   const itens = [['#/', 'Painel']];
   if (!estado.usuario) { $('#nav').innerHTML = ''; return; }
-  if (temModulo('indicadores')) itens.push(['#/indicadores', 'Indicadores'], ['#/planos', 'Planos'], ['#/mapa', 'Mapa estratégico']);
-  if (temModulo('metas')) itens.push(['#/metas', 'Metas']);
+  if (temModulo('indicadores') && pode('kpi.ver')) itens.push(['#/indicadores', 'KPIs'], ['#/planos', 'Planos'], ['#/mapa', 'Mapa estratégico']);
+  if (temModulo('metas') && pode('metas.ver')) itens.push(['#/metas', 'Metas']);
   if (temModulo('governanca')) itens.push(['#/reunioes', 'Reuniões']); // ranking de KPIs fica no Painel
   $('#nav').innerHTML = itens.map(([h, t]) => `<a href="${h}">${t}</a>`).join('');
   const admin = [
     ['#/departamentos', 'Estrutura organizacional', true],
-    ['#/colaboradores', 'Colaboradores', temModulo('metas') && ehGestorOuMais()],
-    ['#/metas/alteracoes', 'Alterações de metas', temModulo('metas') && ehGestorOuMais()],
-    ['#/importar', 'Importar planilhas', temModulo('indicadores') && ehGestorOuMais()],
-    ['#/admin/integracoes', 'Integrações', temModulo('indicadores') && ehDiretoria()],
-    ['#/admin/usuarios', 'Usuários', ehAdmin()], ['#/admin/tokens', 'Tokens de API', ehAdmin()], ['#/admin/config', 'Configurações', ehAdmin()],
-    ['#/auditoria', 'Auditoria', ehDiretoria()],
+    ['#/colaboradores', 'Colaboradores', temModulo('metas') && podeAlguma('metas.lancar', 'metas.gerir')],
+    ['#/metas/alteracoes', 'Alterações de metas', temModulo('metas') && podeAlguma('metas.lancar', 'metas.gerir')],
+    ['#/importar', 'Importar planilhas', temModulo('indicadores') && pode('kpi.ver') && podeAlguma('kpi.lancar', 'kpi.editar')],
+    ['#/admin/integracoes', 'Integrações', temModulo('indicadores') && pode('kpi.ver') && pode('kpi.envio')],
+    ['#/admin/usuarios', 'Usuários', pode('admin.usuarios')], ['#/admin/perfis', 'Perfis de acesso', pode('admin.usuarios')],
+    ['#/admin/tokens', 'Tokens de API', pode('admin.config')], ['#/admin/config', 'Configurações', pode('admin.config')],
+    ['#/auditoria', 'Auditoria', pode('admin.auditoria')],
   ].filter(([, , v]) => v);
   $('#menuUsuario').innerHTML = `<summary class="btn-icone" aria-label="Menu do usuário">${esc(estado.usuario.nome.split(' ').map((p) => p[0]).slice(0, 2).join(''))}</summary>
-    <div><div class="menu-cab"><b>${esc(estado.usuario.nome)}</b><span class="muted">${rot(estado.usuario.perfil)}</span></div>
+    <div><div class="menu-cab"><b>${esc(estado.usuario.nome)}</b><span class="muted">${esc(estado.usuario.perfil_nome || rot(estado.usuario.perfil))}</span></div>
     <a href="#/perfil">Meu perfil</a>${admin.map(([h, t]) => `<a href="${h}">${t}</a>`).join('')}<button id="sair" class="link-btn">Sair</button></div>`;
   $('#sair').onclick = tentar(async () => { await api('/auth/logout', { metodo: 'POST' }); estado.usuario = null; montarNav(); irPara('#/login'); });
   $('#menuUsuario').addEventListener('click', (e) => { if (e.target.closest('a')) $('#menuUsuario').open = false; });

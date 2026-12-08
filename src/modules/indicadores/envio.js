@@ -72,7 +72,7 @@ function criarEnvioService(db, core, ind, entrada, notificacoes) {
    * Sem SMTP configurado, registra "nao_configurado" e tenta de novo na próxima execução.
    */
   async function enviar({ tipo = 'planilha', periodo, forcar = false, origem = 'manual' } = {}) {
-    if (origem === 'manual') core.exigirPerfil('diretoria');
+    if (origem === 'manual') core.exigir('kpi.envio');
     E.umDe(tipo, 'tipo', TIPOS);
     const per = periodo ? E.periodo(periodo) : periodoAnterior();
     const c = cfg();
@@ -124,7 +124,7 @@ function criarEnvioService(db, core, ind, entrada, notificacoes) {
 
   /** Envia a planilha de um responsável para o próprio usuário que pediu o teste (não registra no histórico). */
   async function enviarTeste({ responsavel, periodo } = {}) {
-    core.exigirPerfil('diretoria');
+    core.exigir('kpi.envio');
     const eu = db.prepare('SELECT nome, email FROM usuarios WHERE id=?').get(usuarioAtual()?.id);
     E.exigir(eu?.email, 'Seu usuário não tem e-mail cadastrado');
     const per = periodo ? E.periodo(periodo) : periodoAnterior();
@@ -141,7 +141,7 @@ function criarEnvioService(db, core, ind, entrada, notificacoes) {
 
   /** Prévia: quem recebe, com qual e-mail, quantos indicadores e o que já foi enviado no período. */
   function previa({ periodo } = {}) {
-    core.exigirPerfil('diretoria');
+    core.exigir('kpi.envio');
     const per = periodo ? E.periodo(periodo) : periodoAnterior();
     const { lista, semResponsavel } = grupos(per, 'planilha');
     const pend = grupos(per, 'lembrete').lista;

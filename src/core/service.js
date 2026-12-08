@@ -4,7 +4,9 @@ const E = require('./erros');
 const { usuarioAtual } = require('./contexto');
 const { hashSenha, conferirSenha, tokenAleatorio, sha256 } = require('./senhas');
 
-const PERFIS = ['admin', 'diretoria', 'gestor', 'colaborador'];
+const { PERMISSOES, CODIGOS, EDICAO } = require('./permissoes');
+
+const PERFIS = ['admin', 'diretoria', 'gestor', 'colaborador']; // perfis de sistema (os demais são criados em Administração → Perfis)
 // Níveis da estrutura: empresa → diretoria → gerência → coordenação ("departamento" = área genérica, compatível com cadastros antigos)
 const TIPOS_DEPTO = ['empresa', 'diretoria', 'gerencia', 'coordenacao', 'departamento'];
 const SEGREDOS = ['smtp_senha'];
@@ -22,27 +24,115 @@ function criarCoreService(db) {
   }
 
   // ================= Controle de acesso =================
-  const VE_TUDO = ['admin', 'diretoria'];
+  // Perfis configuráveis (tabela perfis): alcance ("tudo" ou "area") + lista de permissões (src/core/permissoes.js).
+  // Sem usuário no contexto = processo interno (agendador, scripts): tudo liberado.
+  let cachePerfis = null;
+  function perfisMapa() {
+    if (!cachePerfis) {
+      cachePerfis = new Map(db.prepare('SELECT * FROM perfis').all()
+        .map((p) => [p.codigo, { ...p, permissoes: new Set(JSON.parse(p.permissoes || '[]')) }]));
+    }
+    return cachePerfis;
+  }
+  const NENHUM = { codigo: null, nome: '—', escopo: 'area', permissoes: new Set() };
+  const perfilDe = (u) => perfisMapa().get(u?.perfil) || NENHUM;
+  /** O usuário tem a permissão? (admin tem todas; "metas.remuneracao" também vem da marcação individual do usuário) */
+  function tem(permissao, u = usuarioAtual()) {
+    if (!u || u.perfil === 'admin') return true;
+    if (permissao === 'metas.remuneracao' && u.ver_remuneracao) return true;
+    return perfilDe(u).permissoes.has(permissao);
+  }
+  const temAlguma = (lista, u = usuarioAtual()) => lista.some((p) => tem(p, u));
+  const NOMES_PERM = Object.fromEntries(PERMISSOES.map((p) => [p.codigo, p.nome]));
+  function exigir(...permissoes) {
+    if (temAlguma(permissoes)) return;
+    throw new E.ErroValidacao(`Sem permissão: ${permissoes.map((p) => NOMES_PERM[p] || p).join(' ou ')}`, 403);
+  }
+  const veTudo = (u = usuarioAtual()) => !u || u.perfil === 'admin' || perfilDe(u).escopo === 'tudo';
   function descendentes(id) {
     return db.prepare(`WITH RECURSIVE arv(id) AS (SELECT ? UNION ALL SELECT d.id FROM departamentos d JOIN arv ON d.pai_id = arv.id)
                        SELECT id FROM arv`).all(id).map((r) => r.id);
   }
   /** Departamentos visíveis ao usuário atual (null = todos). */
   function deptosVisiveis(usuario = usuarioAtual()) {
-    if (!usuario || VE_TUDO.includes(usuario.perfil)) return null;
+    if (veTudo(usuario)) return null;
     return usuario.departamento_id ? descendentes(usuario.departamento_id) : [];
   }
   const podeVer = (deptoId, u = usuarioAtual()) => { const v = deptosVisiveis(u); return v === null || v.includes(Number(deptoId)); };
-  function podeEditar(deptoId, u = usuarioAtual()) {
-    if (!u || VE_TUDO.includes(u.perfil)) return true;
-    return u.perfil === 'gestor' && podeVer(deptoId, u);
+  /** Pode alterar dados da área? Exige a permissão (ou, sem ela informada, qualquer permissão de edição) e a área no alcance. */
+  function podeEditar(deptoId, permissao, u = usuarioAtual()) {
+    if (!u) return true;
+    const ok = permissao ? tem(permissao, u) : temAlguma(EDICAO, u);
+    return ok && podeVer(deptoId, u);
   }
   function garantirVer(deptoId) { if (!podeVer(deptoId)) throw new E.ErroValidacao('Sem permissão para acessar dados deste departamento', 403); }
-  function garantirEditar(deptoId) { if (!podeEditar(deptoId)) throw new E.ErroValidacao('Sem permissão para alterar dados deste departamento', 403); }
+  function garantirEditar(deptoId, permissao) {
+    if (!podeEditar(deptoId, permissao)) {
+      throw new E.ErroValidacao(permissao && !tem(permissao) ? `Sem permissão: ${NOMES_PERM[permissao] || permissao}` : 'Sem permissão para alterar dados deste departamento', 403);
+    }
+  }
+  /** Ação de alcance corporativo: exige a permissão e alcance "todas as áreas". */
+  function exigirCorporativo(permissao) {
+    exigir(permissao);
+    E.exigir(veTudo(), 'Ação restrita a perfis com acesso a todas as áreas', 403);
+  }
+  /** Compatibilidade: exigirPerfil() sem argumentos = somente administrador. */
   function exigirPerfil(...perfis) {
     const u = usuarioAtual();
     if (!u || u.perfil === 'admin' || perfis.includes(u.perfil)) return;
     throw new E.ErroValidacao(`Ação restrita ao(s) perfil(is): ${['admin', ...perfis].join(', ')}`, 403);
+  }
+
+  // ================= Perfis de acesso =================
+  function listarPerfis() {
+    const usos = Object.fromEntries(db.prepare('SELECT perfil, COUNT(*) n FROM usuarios GROUP BY perfil').all().map((r) => [r.perfil, r.n]));
+    return db.prepare(`SELECT * FROM perfis ORDER BY sistema DESC,
+        CASE codigo WHEN 'admin' THEN 0 WHEN 'diretoria' THEN 1 WHEN 'gestor' THEN 2 WHEN 'colaborador' THEN 3 ELSE 4 END, nome`).all()
+      .map((p) => ({ ...p, sistema: !!p.sistema, editavel: p.codigo !== 'admin', permissoes: JSON.parse(p.permissoes || '[]'), usuarios: usos[p.codigo] || 0 }));
+  }
+  function salvarPerfil(d, codigo) {
+    exigirPerfil(); // somente administrador: quem edita perfis define o próprio acesso
+    const nome = E.texto(d.nome, 'nome', { obrigatorio: true });
+    const descricao = E.texto(d.descricao, 'descricao');
+    const escopo = E.umDe(d.escopo, 'escopo', ['tudo', 'area'], 'area');
+    const lista = Array.isArray(d.permissoes) ? d.permissoes : [];
+    const invalidas = lista.filter((p) => !CODIGOS.includes(p));
+    E.exigir(!invalidas.length, `Permissão desconhecida: ${invalidas.join(', ')}`);
+    const permissoes = CODIGOS.filter((p) => lista.includes(p)); // ordem do catálogo, sem repetição
+    const dupNome = db.prepare('SELECT codigo FROM perfis WHERE nome=? AND codigo IS NOT ?').get(nome, codigo ?? null);
+    E.exigir(!dupNome, 'Já existe um perfil com esse nome');
+    if (codigo) {
+      const atual = db.prepare('SELECT * FROM perfis WHERE codigo=?').get(codigo);
+      if (!atual) throw new E.NaoEncontrado('Perfil');
+      E.exigir(codigo !== 'admin', 'O perfil Administrador não pode ser alterado', 403);
+      db.prepare('UPDATE perfis SET nome=?, descricao=?, escopo=?, permissoes=? WHERE codigo=?').run(nome, descricao, escopo, JSON.stringify(permissoes), codigo);
+      auditar('core', 'perfil', null, 'atualizar', { codigo, nome, escopo, permissoes, antes: { escopo: atual.escopo, permissoes: JSON.parse(atual.permissoes) } });
+    } else {
+      const base = nome.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'perfil';
+      codigo = base; let i = 2;
+      while (db.prepare('SELECT 1 FROM perfis WHERE codigo=?').get(codigo)) codigo = `${base}_${i++}`;
+      db.prepare('INSERT INTO perfis (codigo, nome, descricao, escopo, permissoes, sistema) VALUES (?,?,?,?,?,0)').run(codigo, nome, descricao, escopo, JSON.stringify(permissoes));
+      auditar('core', 'perfil', null, 'criar', { codigo, nome, escopo, permissoes });
+    }
+    cachePerfis = null;
+    return listarPerfis().find((p) => p.codigo === codigo);
+  }
+  function excluirPerfil(codigo) {
+    exigirPerfil();
+    const p = db.prepare('SELECT * FROM perfis WHERE codigo=?').get(codigo);
+    if (!p) throw new E.NaoEncontrado('Perfil');
+    E.exigir(!p.sistema, 'Perfis padrão do sistema não podem ser excluídos (podem ser ajustados)');
+    const n = db.prepare('SELECT COUNT(*) n FROM usuarios WHERE perfil=?').get(codigo).n;
+    E.exigir(!n, `Há ${n} usuário(s) com este perfil. Troque o perfil deles antes de excluir.`);
+    db.prepare('DELETE FROM perfis WHERE codigo=?').run(codigo);
+    cachePerfis = null;
+    auditar('core', 'perfil', null, 'excluir', { codigo, nome: p.nome });
+  }
+  /** Resumo de acesso do usuário para a interface (/eu). */
+  function acessoDe(u) {
+    const p = perfilDe(u);
+    return { perfil_nome: u.perfil === 'admin' ? 'Administrador' : p.nome, escopo: veTudo(u) ? 'tudo' : 'area',
+      permissoes: CODIGOS.filter((c) => tem(c, u)), departamentos_visiveis: deptosVisiveis(u) };
   }
   /** Filtro SQL de escopo: retorna { sql, args } para "coluna IN (...)" ou vazio se vê tudo. */
   function filtroEscopo(coluna) {
@@ -82,7 +172,7 @@ function criarCoreService(db) {
     return d;
   }
   function salvarDepartamento(dados, id) {
-    exigirPerfil();
+    exigir('admin.estrutura');
     const nome = E.texto(dados.nome, 'nome', { obrigatorio: true });
     const sigla = E.texto(dados.sigla, 'sigla');
     const gestor = E.texto(dados.gestor, 'gestor');
@@ -117,8 +207,8 @@ function criarCoreService(db) {
   // ================= Usuários =================
   const publico = (u) => u && ({ id: u.id, nome: u.nome, email: u.email, login: u.login, perfil: u.perfil, departamento_id: u.departamento_id,
     ativo: u.ativo, notificar_email: u.notificar_email, ver_remuneracao: !!u.ver_remuneracao, sso: !!u.sso_sub, ultimo_acesso: u.ultimo_acesso, criado_em: u.criado_em });
-  /** Salários e bônus individuais: administradores e usuários com a permissão "ver_remuneracao". Sem usuário = processo interno. */
-  function podeVerRemuneracao(u = usuarioAtual()) { return !u || u.perfil === 'admin' || !!u.ver_remuneracao; }
+  /** Salários e bônus individuais: permissão "metas.remuneracao" do perfil ou marcação individual do usuário. Sem usuário = processo interno. */
+  const podeVerRemuneracao = (u = usuarioAtual()) => tem('metas.remuneracao', u);
   function exigirRemuneracao() {
     E.exigir(podeVerRemuneracao(), 'Ação restrita a quem tem acesso à remuneração (salários e bônus individuais)', 403);
   }
@@ -146,11 +236,11 @@ function criarCoreService(db) {
     return s;
   }
   function salvarUsuario(d, id, { bootstrap = false } = {}) {
-    if (!bootstrap) exigirPerfil();
+    if (!bootstrap) exigir('admin.usuarios');
     const u = {
       nome: E.texto(d.nome, 'nome', { obrigatorio: true }),
       email: E.texto(d.email, 'email', { obrigatorio: true }),
-      perfil: E.umDe(d.perfil, 'perfil', PERFIS, 'colaborador'),
+      perfil: E.umDe(d.perfil, 'perfil', [...perfisMapa().keys()], 'colaborador'),
       departamento_id: E.numero(d.departamento_id, 'departamento_id'),
       ativo: d.ativo === undefined ? 1 : (d.ativo ? 1 : 0),
       notificar_email: d.notificar_email === undefined ? 1 : (d.notificar_email ? 1 : 0),
@@ -160,7 +250,15 @@ function criarCoreService(db) {
     E.exigir(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(u.email), 'E-mail inválido');
     if (u.departamento_id) obterDepartamento(u.departamento_id);
     // Usuários criados automaticamente via SSO ficam sem departamento (sem acesso a dados) até o admin definir
-    E.exigir(bootstrap || ['admin', 'diretoria'].includes(u.perfil) || u.departamento_id, 'Gestores e colaboradores precisam de um departamento');
+    E.exigir(bootstrap || u.perfil === 'admin' || perfisMapa().get(u.perfil).escopo === 'tudo' || u.departamento_id,
+      'Perfis com alcance na própria área (ex.: gestores e colaboradores) precisam de um departamento');
+    if (!bootstrap) {
+      // Só um administrador concede ou retira o perfil Administrador e o acesso individual à remuneração
+      const eAdmin = !usuarioAtual() || usuarioAtual().perfil === 'admin';
+      const antes = id ? obterUsuario(id) : null;
+      E.exigir(eAdmin || (u.perfil !== 'admin' && antes?.perfil !== 'admin'), 'Somente um administrador pode conceder ou alterar o perfil Administrador', 403);
+      E.exigir(eAdmin || u.ver_remuneracao === (antes?.ver_remuneracao || 0), 'Somente um administrador pode conceder o acesso individual à remuneração', 403);
+    }
     const dup = db.prepare('SELECT id FROM usuarios WHERE email=? AND id IS NOT ?').get(u.email, id ?? null);
     E.exigir(!dup, 'Já existe um usuário com esse e-mail');
     if (id) {
@@ -234,7 +332,7 @@ function criarCoreService(db) {
 
   // Tokens de API (integrações): agem com as permissões do usuário dono
   function criarTokenApi(nome, usuarioId) {
-    exigirPerfil();
+    exigir('admin.config');
     const n = E.texto(nome, 'nome', { obrigatorio: true });
     const dono = obterUsuario(E.numero(usuarioId, 'usuario_id') || usuarioAtual()?.id);
     const token = `kpi_${tokenAleatorio(24)}`;
@@ -242,9 +340,9 @@ function criarCoreService(db) {
     auditar('core', 'api_token', Number(r.lastInsertRowid), 'criar', { nome: n, usuario: dono.email });
     return { id: Number(r.lastInsertRowid), nome: n, token, aviso: 'Guarde este token: ele não será exibido novamente.' };
   }
-  const listarTokensApi = () => { exigirPerfil(); return db.prepare(`SELECT t.id, t.nome, t.prefixo, t.ultimo_uso, t.revogado, t.criado_em, u.email AS usuario
+  const listarTokensApi = () => { exigir('admin.config'); return db.prepare(`SELECT t.id, t.nome, t.prefixo, t.ultimo_uso, t.revogado, t.criado_em, u.email AS usuario
     FROM api_tokens t JOIN usuarios u ON u.id=t.usuario_id ORDER BY t.id DESC`).all(); };
-  function revogarTokenApi(id) { exigirPerfil(); db.prepare('UPDATE api_tokens SET revogado=1 WHERE id=?').run(id); auditar('core', 'api_token', id, 'revogar'); }
+  function revogarTokenApi(id) { exigir('admin.config'); db.prepare('UPDATE api_tokens SET revogado=1 WHERE id=?').run(id); auditar('core', 'api_token', id, 'revogar'); }
   function usuarioPorTokenApi(token) {
     const t = db.prepare(`SELECT t.id tid, u.* FROM api_tokens t JOIN usuarios u ON u.id=t.usuario_id WHERE t.token_hash=? AND t.revogado=0 AND u.ativo=1`).get(sha256(token));
     if (!t) return null;
@@ -258,13 +356,13 @@ function criarCoreService(db) {
     return r ? r.valor : (process.env[chave.toUpperCase()] ?? padrao);
   }
   function listarConfig() {
-    exigirPerfil();
+    exigir('admin.config');
     const o = Object.fromEntries(db.prepare('SELECT chave, valor FROM configuracoes').all().map((r) => [r.chave, r.valor]));
     for (const s of SEGREDOS) if (o[s]) o[s] = '********';
     return o;
   }
   function salvarConfig(dados) {
-    exigirPerfil();
+    exigir('admin.config');
     const st = db.prepare('INSERT INTO configuracoes (chave, valor) VALUES (?,?) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor');
     for (const [k, v] of Object.entries(dados || {})) {
       E.exigir(/^[a-z0-9_]+$/.test(k), `Chave inválida: ${k}`);
@@ -276,7 +374,7 @@ function criarCoreService(db) {
   }
 
   function listarAuditoria({ modulo, entidade, entidadeId, limite = 100 } = {}) {
-    exigirPerfil('diretoria');
+    exigir('admin.auditoria');
     const cond = []; const args = [];
     if (modulo) { cond.push('modulo = ?'); args.push(modulo); }
     if (entidade) { cond.push('entidade = ?'); args.push(entidade); }
@@ -289,6 +387,7 @@ function criarCoreService(db) {
   return {
     db, eventos, auditar,
     descendentes, deptosVisiveis, podeVer, podeEditar, garantirVer, garantirEditar, exigirPerfil, filtroEscopo,
+    tem, temAlguma, exigir, exigirCorporativo, veTudo, perfilDe, listarPerfis, salvarPerfil, excluirPerfil, acessoDe,
     podeVerRemuneracao, exigirRemuneracao,
     registrarEntidade, departamentoDaEntidade,
     listarDepartamentos, obterDepartamento, salvarDepartamento,

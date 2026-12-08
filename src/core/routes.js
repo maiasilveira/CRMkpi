@@ -44,7 +44,7 @@ function rotasCore(core, modulosAtivos) {
   const r = express.Router();
   const n = (v) => Number(v);
   r.get('/modulos', (req, res) => res.json(modulosAtivos));
-  r.get('/eu', (req, res) => res.json({ ...core.publico(req.usuario), departamentos_visiveis: core.deptosVisiveis(req.usuario) }));
+  r.get('/eu', (req, res) => res.json({ ...core.publico(req.usuario), ...core.acessoDe(req.usuario) }));
   r.put('/eu/senha', (req, res) => { core.alterarPropriaSenha(req.body?.atual, req.body?.nova); res.status(204).end(); });
   r.put('/eu/preferencias', (req, res) => res.json(core.preferencias(req.body || {})));
 
@@ -54,9 +54,17 @@ function rotasCore(core, modulosAtivos) {
   r.put('/departamentos/:id', (req, res) => res.json(core.salvarDepartamento(req.body, n(req.params.id))));
 
   r.get('/usuarios/diretorio', (req, res) => res.json(core.diretorio()));
-  r.get('/usuarios', (req, res) => { core.exigirPerfil(); res.json(core.listarUsuarios()); });
+  r.get('/usuarios', (req, res) => { core.exigir('admin.usuarios', 'admin.estrutura'); res.json(core.listarUsuarios()); });
   r.post('/usuarios', (req, res) => res.status(201).json(core.salvarUsuario(req.body)));
   r.put('/usuarios/:id', (req, res) => res.json(core.salvarUsuario(req.body, n(req.params.id))));
+  // Perfis de acesso: consulta por quem cadastra usuários; criação/alteração só pelo administrador
+  r.get('/perfis', (req, res) => {
+    core.exigir('admin.usuarios', 'admin.estrutura');
+    res.json({ perfis: core.listarPerfis(), permissoes: require('./permissoes').PERMISSOES });
+  });
+  r.post('/perfis', (req, res) => res.status(201).json(core.salvarPerfil(req.body || {})));
+  r.put('/perfis/:codigo', (req, res) => res.json(core.salvarPerfil(req.body || {}, req.params.codigo)));
+  r.delete('/perfis/:codigo', (req, res) => { core.excluirPerfil(req.params.codigo); res.status(204).end(); });
 
   r.get('/tokens', (req, res) => res.json(core.listarTokensApi()));
   r.post('/tokens', (req, res) => res.status(201).json(core.criarTokenApi(req.body?.nome, req.body?.usuario_id)));
@@ -79,11 +87,11 @@ function rotasColaboracao(core, notif, colab, agendador) {
   r.put('/notificacoes/lidas', (req, res) => { notif.marcarTodas(); res.status(204).end(); });
   r.put('/notificacoes/:id/lida', (req, res) => { notif.marcarLida(n(req.params.id)); res.status(204).end(); });
   r.post('/notificacoes/verificar', async (req, res, next) => {
-    try { core.exigirPerfil(); res.json(await notif.executarVerificacoes()); } catch (e) { next(e); }
+    try { core.exigir('admin.config'); res.json(await notif.executarVerificacoes()); } catch (e) { next(e); }
   });
   r.post('/notificacoes/teste', async (req, res, next) => { try { res.json(await notif.testarCanais()); } catch (e) { next(e); } });
   r.get('/notificacoes/envios', (req, res) => res.json(notif.enviados()));
-  r.get('/agendador', (req, res) => { core.exigirPerfil(); res.json(agendador.status()); });
+  r.get('/agendador', (req, res) => { core.exigir('admin.config'); res.json(agendador.status()); });
 
   const ent = '/:modulo(\\w+)/:entidade(\\w+)/:id(\\d+)';
   r.get('/comentarios' + ent, (req, res) => res.json(colab.listarComentarios(req.params.modulo, req.params.entidade, n(req.params.id))));

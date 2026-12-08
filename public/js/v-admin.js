@@ -2,7 +2,7 @@
 /* Administração: departamentos (hierarquia), usuários, tokens de API, configurações e auditoria. */
 
 rota('/departamentos', async (el) => {
-  const [lista, usuarios] = await Promise.all([api('/departamentos?todos=1'), ehAdmin() ? api('/usuarios') : []]);
+  const [lista, usuarios] = await Promise.all([api('/departamentos?todos=1'), pode('admin.estrutura') ? api('/usuarios') : []]);
   const filhos = (pai) => lista.filter((d) => (d.pai_id || null) === pai);
   const gestorCel = (d) => {
     if (d.gestor_usuario_id) {
@@ -12,13 +12,13 @@ rota('/departamentos', async (el) => {
     return d.gestor ? `${esc(d.gestor)} <span class="muted" style="font-size:12px" title="Nome sem usuário vinculado: não recebe alertas nem tem acesso">(sem usuário)</span>` : '—';
   };
   const linha = (d, nivel) => `<tr><td style="padding-left:${10 + nivel * 22}px">${nivel ? '└ ' : ''}<b>${esc(d.nome)}</b></td><td>${selo(d.tipo === 'diretoria' || d.tipo === 'empresa' ? 'ativo' : '', rot(d.tipo))}</td><td>${esc(d.sigla || '—')}</td><td>${gestorCel(d)}</td>
-    <td>${d.ativo ? selo('atingido', 'Ativo') : selo('cancelado', 'Inativo')}</td><td>${ehAdmin() ? `<button class="btn peq" data-edit="${d.id}">Editar</button>` : ''}</td></tr>${filhos(d.id).map((f) => linha(f, nivel + 1)).join('')}`;
+    <td>${d.ativo ? selo('atingido', 'Ativo') : selo('cancelado', 'Inativo')}</td><td>${pode('admin.estrutura') ? `<button class="btn peq" data-edit="${d.id}">Editar</button>` : ''}</td></tr>${filhos(d.id).map((f) => linha(f, nivel + 1)).join('')}`;
   const raizes = lista.filter((d) => !d.pai_id || !lista.some((x) => x.id === d.pai_id));
   const semUsuario = lista.filter((d) => d.ativo && !d.gestor_usuario_id).length;
   const semAcesso = lista.filter((d) => d.gestor_sem_acesso).length;
   el.innerHTML = `<div class="cabecalho"><div><h1>Estrutura organizacional</h1><div class="muted">CEO/empresa → diretorias → gerências → coordenações. Cada gestor enxerga e edita a área a que está vinculado e tudo o que está abaixo dela.</div></div>
-    ${ehAdmin() ? '<button class="btn pri" id="novo">+ Área</button>' : ''}</div>
-  ${ehAdmin() && (semUsuario || semAcesso) ? `<div class="aviso ${semAcesso ? 'erro' : ''}" style="margin-top:0">${semUsuario ? `${semUsuario} área(s) sem gestor vinculado a usuário (não recebem alertas por gestor).` : ''}${semAcesso ? ` ${semAcesso} gestor(es) vinculado(s) sem acesso à área que chefiam.` : ''}</div>` : ''}
+    ${pode('admin.estrutura') ? '<button class="btn pri" id="novo">+ Área</button>' : ''}</div>
+  ${pode('admin.estrutura') && (semUsuario || semAcesso) ? `<div class="aviso ${semAcesso ? 'erro' : ''}" style="margin-top:0">${semUsuario ? `${semUsuario} área(s) sem gestor vinculado a usuário (não recebem alertas por gestor).` : ''}${semAcesso ? ` ${semAcesso} gestor(es) vinculado(s) sem acesso à área que chefiam.` : ''}</div>` : ''}
   <div class="card"><div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>Nível</th><th>Sigla</th><th>Gestor</th><th>Situação</th><th></th></tr></thead><tbody>
   ${raizes.map((d) => linha(d, 0)).join('') || '<tr><td colspan="6" class="vazio">Nenhuma área</td></tr>'}</tbody></table></div></div>`;
   const form = (d = {}) => abrirModal(d.id ? 'Editar área' : 'Nova área', `<form><div class="campos">
@@ -36,24 +36,75 @@ rota('/departamentos', async (el) => {
 });
 
 rota('/admin/usuarios', async (el) => {
-  const lista = await api('/usuarios');
-  el.innerHTML = `<div class="cabecalho"><div><h1>Usuários e perfis</h1><div class="muted">Administrador: tudo · Diretoria: todas as áreas, aprovações e encerramento · Gestor: edita a própria área · Colaborador: consulta a própria área</div></div>
+  const [lista, { perfis }] = await Promise.all([api('/usuarios'), api('/perfis')]);
+  const nomePerfil = (c) => perfis.find((p) => p.codigo === c)?.nome || rot(c);
+  // Só o administrador concede o perfil Administrador
+  const perfisOpcoes = (sel) => opcoes(perfis.filter((p) => ehAdmin() || p.codigo !== 'admin' || sel === 'admin')
+    .map((p) => [p.codigo, `${p.nome} — ${p.escopo === 'tudo' ? 'todas as áreas' : 'própria área'}`]), sel);
+  el.innerHTML = `<div class="cabecalho"><div><h1>Usuários</h1><div class="muted">O perfil define o que cada pessoa pode fazer e em quais áreas. Ajuste ou crie perfis em <a href="#/admin/perfis">Perfis de acesso</a>.</div></div>
     <button class="btn pri" id="novo">+ Usuário</button></div>
   <div class="card"><div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>E-mail / login</th><th>Perfil</th><th>Departamento</th><th>Último acesso</th><th>Situação</th><th></th></tr></thead><tbody>
-  ${lista.map((u) => `<tr><td><b>${esc(u.nome)}</b>${u.sso ? ' ' + selo('pendente', 'SSO') : ''}${u.ver_remuneracao || u.perfil === 'admin' ? ' <span title="Acesso à remuneração">' + selo('atencao', 'R$') + '</span>' : ''}</td><td>${esc(u.email)}<div class="muted" style="font-size:12px">@${esc(u.login)}</div></td><td>${rot(u.perfil)}</td>
+  ${lista.map((u) => `<tr><td><b>${esc(u.nome)}</b>${u.sso ? ' ' + selo('pendente', 'SSO') : ''}${u.ver_remuneracao || perfis.find((p) => p.codigo === u.perfil)?.permissoes.includes('metas.remuneracao') ? ' <span title="Acesso à remuneração">' + selo('atencao', 'R$') + '</span>' : ''}</td><td>${esc(u.email)}<div class="muted" style="font-size:12px">@${esc(u.login)}</div></td><td>${esc(nomePerfil(u.perfil))}</td>
     <td>${esc(u.departamento || '—')}</td><td>${dataHoraBR(u.ultimo_acesso)}</td><td>${u.ativo ? selo('atingido', 'Ativo') : selo('cancelado', 'Inativo')}</td><td><button class="btn peq" data-edit="${u.id}">Editar</button></td></tr>`).join('')}</tbody></table></div></div>`;
   const form = (u = {}) => abrirModal(u.id ? 'Editar usuário' : 'Novo usuário', `<form><div class="campos">
     <label class="largo">Nome *<input name="nome" required value="${esc(u.nome)}"></label><label class="largo">E-mail *<input type="email" name="email" required value="${esc(u.email)}"></label>
-    <label>Perfil *<select name="perfil">${opcoes(['admin', 'diretoria', 'gestor', 'colaborador'].map((p) => [p, rot(p)]), u.perfil || 'colaborador')}</select></label>
+    <label>Perfil *<select name="perfil" ${!ehAdmin() && u.perfil === 'admin' ? 'disabled' : ''}>${perfisOpcoes(u.perfil || 'colaborador')}</select></label>
     <label>Departamento<select name="departamento_id">${deptoOpcoes(u.departamento_id, '—')}</select></label>
     <label>${u.id ? 'Nova senha (deixe em branco para manter)' : 'Senha inicial'}<input type="password" name="senha" minlength="8" autocomplete="new-password" ${u.id ? '' : ''}></label>
     <label class="check"><input type="checkbox" name="ativo" ${u.ativo === 0 ? '' : 'checked'}> Ativo</label><label class="check"><input type="checkbox" name="notificar_email" ${u.notificar_email === 0 ? '' : 'checked'}> Notificar por e-mail</label>
-    <label class="check largo"><input type="checkbox" name="ver_remuneracao" ${u.ver_remuneracao ? 'checked' : ''}> Acesso à remuneração (salários e bônus individuais)</label></div>
-    <p class="dica">Usuários que entram por SSO podem ficar sem senha. Gestores e colaboradores precisam de departamento.
+    ${ehAdmin() ? `<label class="check largo"><input type="checkbox" name="ver_remuneracao" ${u.ver_remuneracao ? 'checked' : ''}> Acesso individual à remuneração (salários e bônus individuais), além do que o perfil já permite</label>` : ''}</div>
+    <p class="dica">Usuários que entram por SSO podem ficar sem senha. Perfis com alcance na própria área precisam de departamento: a pessoa enxerga essa área e as que estão abaixo dela.
       O acesso à remuneração vale apenas para os departamentos que o usuário já enxerga; administradores sempre têm esse acesso. Cada colaborador sempre vê o próprio bônus.</p>${rodape()}</form>`,
-  async (d) => { if (!d.senha) delete d.senha; await api('/usuarios' + (u.id ? '/' + u.id : ''), { metodo: u.id ? 'PUT' : 'POST', corpo: d }); estado.diretorio = await api('/usuarios/diretorio'); });
+  async (d) => { if (!d.senha) delete d.senha; if (!ehAdmin()) delete d.ver_remuneracao; if (!d.perfil) d.perfil = u.perfil; await api('/usuarios' + (u.id ? '/' + u.id : ''), { metodo: u.id ? 'PUT' : 'POST', corpo: d }); estado.diretorio = await api('/usuarios/diretorio'); });
   $('#novo', el).onclick = () => form();
   el.addEventListener('click', (e) => { const id = e.target.dataset?.edit; if (id) form(lista.find((u) => u.id === +id)); });
+});
+
+rota('/admin/perfis', async (el) => {
+  const { perfis, permissoes } = await api('/perfis');
+  const grupos = [...new Set(permissoes.map((p) => p.grupo))];
+  const nomeCurto = Object.fromEntries(permissoes.map((p) => [p.codigo, p.nome]));
+  const resumo = (p) => grupos.map((g) => {
+    const doGrupo = permissoes.filter((x) => x.grupo === g);
+    const tem = doGrupo.filter((x) => p.permissoes.includes(x.codigo));
+    if (!tem.length) return '';
+    return `<div><b>${esc(g)}:</b> <span class="muted">${tem.length === doGrupo.length ? 'tudo' : tem.map((x) => esc(nomeCurto[x.codigo])).join(' · ')}</span></div>`;
+  }).join('') || '<span class="muted">Nenhuma permissão</span>';
+  el.innerHTML = `<div class="cabecalho"><div><h1>Perfis de acesso</h1><div class="muted">Cada perfil combina um <b>alcance</b> (todas as áreas ou a própria área e as que estão abaixo dela) com as <b>permissões</b> marcadas.
+      Ajustar um perfil muda o acesso de todos os usuários que o têm.</div></div>
+    ${ehAdmin() ? '<button class="btn pri" id="novo">+ Perfil</button>' : ''}</div>
+  <div class="card"><div class="tabela-wrap"><table><thead><tr><th>Perfil</th><th>Alcance</th><th>Permissões</th><th class="num">Usuários</th><th></th></tr></thead><tbody>
+  ${perfis.map((p) => `<tr><td><b>${esc(p.nome)}</b>${p.sistema ? ` ${selo('pendente', 'padrão')}` : ''}<div class="muted" style="font-size:12px">${esc(p.descricao || '')}</div></td>
+    <td>${p.escopo === 'tudo' ? 'Todas as áreas' : 'Própria área e abaixo'}</td><td style="font-size:13px">${resumo(p)}</td><td class="num">${p.usuarios}</td>
+    <td class="linha-acoes">${ehAdmin() && p.editavel ? `<button class="btn peq" data-edit="${esc(p.codigo)}">Editar</button>` : ''}${ehAdmin() ? `<button class="btn peq" data-copiar="${esc(p.codigo)}">Duplicar</button>` : ''}
+      ${ehAdmin() && !p.sistema ? `<button class="btn peq perigo" data-excluir="${esc(p.codigo)}">Excluir</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+  ${ehAdmin() ? '' : '<p class="dica">Somente o administrador cria e altera perfis.</p>'}</div>`;
+  const form = (p = {}, copia = false) => {
+    const editando = p.codigo && !copia;
+    const marcadas = new Set(p.permissoes || ['kpi.ver']);
+    abrirModal(editando ? `Editar perfil: ${p.nome}` : 'Novo perfil', `<form><div class="campos">
+      <label class="largo">Nome *<input name="nome" required value="${esc(copia ? `${p.nome} (cópia)` : p.nome)}"></label>
+      <label class="largo">Descrição<input name="descricao" value="${esc(p.descricao)}"></label>
+      <label class="largo">Alcance<select name="escopo">${opcoes([['area', 'Própria área e as que estão abaixo dela'], ['tudo', 'Todas as áreas']], p.escopo || 'area')}</select></label></div>
+      ${grupos.map((g) => `<fieldset class="grupo-perm"><legend>${esc(g)}</legend>${permissoes.filter((x) => x.grupo === g).map((x) => `<label class="check">
+        <input type="checkbox" name="perm:${x.codigo}" ${marcadas.has(x.codigo) ? 'checked' : ''}> ${esc(x.nome)}</label>`).join('')}</fieldset>`).join('')}
+      <p class="dica">As permissões de lançar e editar valem só dentro do alcance. Sem "Ver KPIs", o menu KPIs some; sem "Ver metas", o menu Metas some
+        (cada pessoa continua vendo o próprio bônus no Painel). ${editando && p.usuarios ? `<b>${p.usuarios} usuário(s)</b> têm este perfil e passam a ter o novo acesso ao salvar.` : ''}</p>${rodape()}</form>`,
+    async (d) => {
+      const corpo = { nome: d.nome, descricao: d.descricao, escopo: d.escopo, permissoes: Object.keys(d).filter((k) => k.startsWith('perm:') && d[k]).map((k) => k.slice(5)) };
+      await api('/perfis' + (editando ? '/' + encodeURIComponent(p.codigo) : ''), { metodo: editando ? 'PUT' : 'POST', corpo });
+      toast('Perfil salvo');
+    }, { largo: true });
+  };
+  if ($('#novo', el)) $('#novo', el).onclick = () => form();
+  el.addEventListener('click', tentar(async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const p = perfis.find((x) => x.codigo === (b.dataset.edit || b.dataset.copiar || b.dataset.excluir));
+    if (!p) return;
+    if (b.dataset.edit) form(p);
+    else if (b.dataset.copiar) form(p, true);
+    else if (b.dataset.excluir && confirmar(`Excluir o perfil "${p.nome}"?`)) { await api('/perfis/' + encodeURIComponent(p.codigo), { metodo: 'DELETE' }); toast('Perfil excluído'); render(); }
+  }));
 });
 
 rota('/admin/tokens', async (el) => {

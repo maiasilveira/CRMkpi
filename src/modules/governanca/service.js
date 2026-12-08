@@ -112,7 +112,7 @@ function criarGovernancaService(db, core, { indicadores = null, metas = null } =
   const podeVerReuniao = (r) => (r.departamento_id ? core.podeVer(r.departamento_id) : core.deptosVisiveis() === null);
   function garantirVerReuniao(r) { E.exigir(podeVerReuniao(r), 'Sem permissão para esta reunião', 403); }
   function garantirEditarReuniao(r) {
-    if (r.departamento_id) core.garantirEditar(r.departamento_id); else core.exigirPerfil('diretoria');
+    if (r.departamento_id) core.garantirEditar(r.departamento_id, 'reunioes.editar'); else core.exigirCorporativo('reunioes.editar');
   }
 
   /** Pauta automática a partir do estado atual de indicadores, planos, metas e decisões anteriores. */

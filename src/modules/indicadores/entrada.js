@@ -44,7 +44,7 @@ function criarEntradaService(db, core, ind) {
           }
           const periodo = periodoDe(dados.periodo);
           if (simular) {
-            core.garantirEditar(i.departamento_id);
+            core.garantirEditar(i.departamento_id, 'kpi.lancar');
             E.periodo(periodo);
             E.exigir(i.tipo !== 'calculado', 'Indicador calculado não aceita lançamento');
             resultado.push({ linha, ok: true, codigo: i.codigo, periodo, valor, realizado, base });
@@ -91,7 +91,7 @@ function criarEntradaService(db, core, ind) {
     };
     const cmp = (a, b) => String(a || '').localeCompare(String(b || ''), 'pt-BR', { numeric: true });
     const inds = ind.listar({ responsavel: lista ? undefined : responsavel || undefined })
-      .filter((i) => i.codigo && i.tipo !== 'calculado' && core.podeEditar(i.departamento_id) && (!areas || areas.includes(i.departamento_id))
+      .filter((i) => i.codigo && i.tipo !== 'calculado' && core.podeEditar(i.departamento_id, 'kpi.lancar') && (!areas || areas.includes(i.departamento_id))
         && (!lista || lista.has(i.codigo)))
       .map((i) => ({ ...i, ...hierarquia(i.departamento_id) }))
       // Ordem da estrutura: diretoria → gerência → área → código
@@ -170,12 +170,12 @@ function criarEntradaService(db, core, ind) {
   }
   const publicar = (r) => r && ({ ...r, cabecalhos: r.cabecalhos ? Object.keys(JSON.parse(r.cabecalhos)) : [] });
   function listarIntegracoes() {
-    core.exigirPerfil('diretoria');
+    core.exigir('kpi.envio');
     return db.prepare(`SELECT g.*, i.nome AS indicador, i.codigo FROM ind_integracoes g JOIN ind_indicadores i ON i.id=g.indicador_id ORDER BY i.nome`).all().map(publicar);
   }
   function salvarIntegracao(d) {
     // Configurar URLs chamadas pelo servidor é restrito (evita uso indevido para acessar a rede interna)
-    core.exigirPerfil('diretoria');
+    core.exigir('kpi.envio');
     const indicadorId = E.numero(d.indicador_id, 'indicador_id', { obrigatorio: true });
     const i = ind.obter(indicadorId);
     E.exigir(i.tipo !== 'calculado', 'Indicadores calculados não usam integração');
@@ -189,7 +189,7 @@ function criarEntradaService(db, core, ind) {
     core.auditar('indicadores', 'integracao', indicadorId, 'salvar', { url, caminho: d.caminho });
     return publicar(db.prepare('SELECT * FROM ind_integracoes WHERE indicador_id=?').get(indicadorId));
   }
-  function excluirIntegracao(id) { core.exigirPerfil('diretoria'); db.prepare('DELETE FROM ind_integracoes WHERE id=?').run(id); }
+  function excluirIntegracao(id) { core.exigir('kpi.envio'); db.prepare('DELETE FROM ind_integracoes WHERE id=?').run(id); }
 
   async function executarIntegracao(id) {
     const g = db.prepare('SELECT * FROM ind_integracoes WHERE id=?').get(id);

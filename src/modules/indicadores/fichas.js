@@ -101,7 +101,7 @@ function criarFichasService(db, core, ind) {
    * linhas com erro não afetam as demais.
    */
   async function importar(nomeArquivo, conteudo, { simular = false } = {}) {
-    core.exigirPerfil('diretoria', 'gestor');
+    core.exigir('kpi.editar');
     const linhas = await lerPlanilha(nomeArquivo, conteudo);
     const cab = Object.keys(linhas[0].dados);
     // Planilha só de atualização (com "codigo") pode trazer apenas as colunas a alterar.
@@ -171,7 +171,7 @@ function criarFichasService(db, core, ind) {
     const nomePersp = Object.fromEntries(persp.map((p) => [p.chave, p.nome]));
     const objs = objetivos();
     const nomeObj = Object.fromEntries(objs.map((o) => [o.id, o.nome]));
-    const lista = incluirAtuais ? ind.listar({ todos: true }).filter((i) => i.tipo !== 'calculado' && core.podeEditar(i.departamento_id)) : [];
+    const lista = incluirAtuais ? ind.listar({ todos: true }).filter((i) => i.tipo !== 'calculado' && core.podeEditar(i.departamento_id, 'kpi.editar')) : [];
     for (const i of lista) {
       ws.addRow({ codigo: i.codigo || '', nome: i.nome, departamento: i.departamento, responsavel: i.responsavel || '', unidade: i.unidade || '',
         polaridade: POLARIDADES[i.polaridade], meta: i.meta, limite_inferior: i.limite_inferior ?? null, limite_superior: i.limite_superior ?? null,

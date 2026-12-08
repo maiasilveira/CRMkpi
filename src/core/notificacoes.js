@@ -102,11 +102,16 @@ function criarNotificacoesService(core, { transporteEmail } = {}) {
     const marcas = ancestrais.map(() => '?').join(',');
     // Gestores cadastrados nas áreas + gestores vinculados aos nós (ex.: diretor ou gerente indicado na estrutura)
     return [...new Set([
-      ...db.prepare(`SELECT id FROM usuarios WHERE ativo=1 AND perfil='gestor' AND departamento_id IN (${marcas})`).all(...ancestrais).map((r) => r.id),
+      // "gestor" = perfil com alcance na área que edita indicadores ou planos (o perfil Gestor padrão e perfis criados com esse papel)
+      ...db.prepare(`SELECT * FROM usuarios WHERE ativo=1 AND departamento_id IN (${marcas})`).all(...ancestrais)
+        .filter((u) => !core.veTudo(u) && core.temAlguma(['kpi.editar', 'planos.editar'], u)).map((r) => r.id),
       ...db.prepare(`SELECT u.id FROM departamentos d JOIN usuarios u ON u.id = d.gestor_usuario_id WHERE u.ativo=1 AND d.id IN (${marcas})`).all(...ancestrais).map((r) => r.id),
     ])];
   }
   const porPerfil = (...perfis) => db.prepare(`SELECT id FROM usuarios WHERE ativo=1 AND perfil IN (${perfis.map(() => '?').join(',')})`).all(...perfis).map((r) => r.id);
+  /** Usuários ativos com a permissão (e, se informada, que enxergam a área). */
+  const porPermissao = (permissao, deptoId) => db.prepare('SELECT * FROM usuarios WHERE ativo=1').all()
+    .filter((u) => core.tem(permissao, u) && (!deptoId || core.podeVer(deptoId, u))).map((u) => u.id);
   const porNome = (texto) => (texto ? db.prepare('SELECT id, nome FROM usuarios WHERE ativo=1').all()
     .filter((u) => texto.toLowerCase().includes(u.nome.toLowerCase())).map((u) => u.id) : []);
 
@@ -134,7 +139,7 @@ function criarNotificacoesService(core, { transporteEmail } = {}) {
   }
 
   async function testarCanais() {
-    core.exigirPerfil();
+    core.exigir('admin.config');
     const u = usuarioAtual();
     const r = {};
     try { r.email = await enviarEmail(u.email, '[KPI & Metas] Teste de notificação', 'Se você recebeu esta mensagem, o e-mail está configurado.'); } catch (e) { r.email = 'erro: ' + e.message; }
@@ -154,20 +159,20 @@ function criarNotificacoesService(core, { transporteEmail } = {}) {
     { tipo: 'desvio', titulo: `Desvio em ${indicador.nome}`, link: `#/indicadores/${indicador.id}`,
       mensagem: `${indicador.nome} registrou ${medicao.valor} ${indicador.unidade || ''} em ${medicao.periodo}, fora do range aceitável (meta ${medicao.meta}). Registre a análise de causa.` })));
   ev.on('metas.apuracao', seguro(({ acao, ciclo, departamento }) => {
-    const alvo = acao === 'submeter' ? porPerfil('diretoria', 'admin') : gestoresDe(departamento.id);
+    const alvo = acao === 'submeter' ? porPermissao('metas.gerir', departamento.id) : gestoresDe(departamento.id);
     const verbo = { submeter: 'submetida para aprovação', aprovar: 'aprovada', reabrir: 'reaberta' }[acao];
     return notificar(alvo, { tipo: 'apuracao', titulo: `Apuração ${verbo}: ${departamento.nome}`, link: `#/metas?ciclo=${ciclo.id}`,
       mensagem: `A apuração de metas do departamento ${departamento.nome} no ciclo ${ciclo.nome} foi ${verbo}.` });
   }));
-  ev.on('metas.alteracao_solicitada', seguro(({ meta, justificativa }) => notificar(porPerfil('diretoria', 'admin'),
+  ev.on('metas.alteracao_solicitada', seguro(({ meta, justificativa }) => notificar(porPermissao('metas.gerir', meta.departamento_id),
     { tipo: 'aprovacao', titulo: `Alteração de meta aguardando aprovação: ${meta.nome}`, link: '#/metas/alteracoes',
       mensagem: `Foi solicitada alteração na meta "${meta.nome}". Justificativa: ${justificativa}` })));
   ev.on('core.mencao', seguro(({ usuarios, autor, texto, link }) => notificar(usuarios,
     { tipo: 'mencao', titulo: `${autor} mencionou você`, mensagem: texto.slice(0, 500), link, canal: false })));
   ev.on('notificar', seguro(({ usuarios, ...n }) => notificar(usuarios, n)));
 
-  return { notificar, gestoresDe, porPerfil, porNome, listar, marcarLida, marcarTodas, registrarVerificacao, executarVerificacoes,
-    testarCanais, enviarEmail, postarCanais, registrarEnvio, appUrl, emailConfigurado: () => !!transporte(), enviados: () => { core.exigirPerfil(); return enviados; }, E };
+  return { notificar, gestoresDe, porPerfil, porPermissao, porNome, listar, marcarLida, marcarTodas, registrarVerificacao, executarVerificacoes,
+    testarCanais, enviarEmail, postarCanais, registrarEnvio, appUrl, emailConfigurado: () => !!transporte(), enviados: () => { core.exigir('admin.config'); return enviados; }, E };
 }
 
 module.exports = { criarNotificacoesService };

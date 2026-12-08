@@ -109,13 +109,19 @@ const estado = { usuario: null, modulos: [], departamentos: [], diretorio: [], s
 const temModulo = (n) => estado.modulos.some((m) => m.nome === n);
 const perfil = () => estado.usuario?.perfil;
 const ehAdmin = () => perfil() === 'admin';
-const ehDiretoria = () => ['admin', 'diretoria'].includes(perfil());
-const podeEditarDepto = (id) => ehDiretoria() || (perfil() === 'gestor' && (estado.usuario.departamentos_visiveis || []).includes(Number(id)));
-const ehGestorOuMais = () => ehDiretoria() || perfil() === 'gestor';
-/** Salários e bônus individuais: administrador ou usuário com a permissão "Acesso à remuneração". */
-const veRemuneracao = () => ehAdmin() || !!estado.usuario?.ver_remuneracao;
+/** Permissões do perfil do usuário (Administração → Perfis de acesso); o servidor valida tudo de novo. */
+const pode = (p) => ehAdmin() || (estado.usuario?.permissoes || []).includes(p);
+const podeAlguma = (...ps) => ps.some(pode);
+/** Perfil com alcance em todas as áreas (senão: a área do usuário e as abaixo dela). */
+const veTodasAreas = () => ehAdmin() || estado.usuario?.escopo === 'tudo';
+const PERM_EDICAO = ['kpi.lancar', 'kpi.editar', 'planos.editar', 'metas.lancar', 'reunioes.editar'];
+/** Pode alterar dados da área com a permissão informada (sem ela: qualquer permissão de edição)? */
+const podeEditarDepto = (id, p) => (p ? pode(p) : podeAlguma(...PERM_EDICAO))
+  && (veTodasAreas() || (estado.usuario.departamentos_visiveis || []).includes(Number(id)));
+/** Salários e bônus individuais: permissão do perfil ou acesso individual à remuneração. */
+const veRemuneracao = () => pode('metas.remuneracao');
 const deptoOpcoes = (sel, vazio) => opcoes(estado.departamentos.map((d) => [d.id, d.nome]), sel, vazio);
-const deptoOpcoesEditaveis = (sel, vazio) => opcoes(estado.departamentos.filter((d) => podeEditarDepto(d.id)).map((d) => [d.id, d.nome]), sel, vazio);
+const deptoOpcoesEditaveis = (sel, vazio, p) => opcoes(estado.departamentos.filter((d) => podeEditarDepto(d.id, p)).map((d) => [d.id, d.nome]), sel, vazio);
 
 // ============ Roteador ============
 const rotas = [];

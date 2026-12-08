@@ -25,7 +25,7 @@ rota('/perfil', async (el) => {
   const u = estado.usuario;
   el.innerHTML = `<div class="cabecalho"><h1>Meu perfil</h1></div><div class="grid g2">
     <div class="card"><h2>${esc(u.nome)}</h2><dl class="ficha"><dt>E-mail</dt><dd>${esc(u.email)}</dd><dt>Login p/ menções</dt><dd>@${esc(u.login)}</dd>
-      <dt>Perfil</dt><dd>${rot(u.perfil)}</dd><dt>Departamento</dt><dd>${esc(estado.departamentos.find((d) => d.id === u.departamento_id)?.nome || '—')}</dd></dl>
+      <dt>Perfil</dt><dd>${esc(u.perfil_nome || rot(u.perfil))}</dd><dt>Departamento</dt><dd>${esc(estado.departamentos.find((d) => d.id === u.departamento_id)?.nome || '—')}</dd></dl>
       <form id="fPref"><label class="check"><input type="checkbox" name="notificar_email" ${u.notificar_email ? 'checked' : ''}> Receber notificações por e-mail</label></form></div>
     <div class="card"><h2>Alterar senha</h2>${u.sso && !u.tem_senha ? '<p class="muted">Sua conta usa login único (SSO).</p>' : ''}
       <form id="fSenha"><label>Senha atual<input type="password" name="atual" autocomplete="current-password"></label>
@@ -35,15 +35,28 @@ rota('/perfil', async (el) => {
 });
 
 // ============ PAINEL ============
-rota('/', async (el) => {
+rota('/', async (el, _, q) => {
+  // Visões separadas: KPIs (acompanhamento) e Metas (bonificáveis). Cada parte só aparece para quem tem a permissão de vê-la.
+  const comKpi = temModulo('indicadores') && pode('kpi.ver');
+  const comMetas = temModulo('metas') && pode('metas.ver');
+  let visao = 'tudo';
+  if (comKpi && comMetas) {
+    try { visao = q.visao || localStorage.getItem('visaoPainel') || 'tudo'; if (q.visao) localStorage.setItem('visaoPainel', q.visao); } catch { visao = q.visao || 'tudo'; }
+    if (!['tudo', 'kpis', 'metas'].includes(visao)) visao = 'tudo';
+  }
+  const mostraKpi = comKpi && visao !== 'metas';
+  const mostraMetas = comMetas && visao !== 'kpis';
   const [pi, ciclos] = await Promise.all([
-    temModulo('indicadores') ? api('/indicadores/painel') : null,
+    mostraKpi ? api('/indicadores/painel') : null,
     temModulo('metas') ? api('/metas/ciclos') : [],
   ]);
   const ciclo = ciclos.find((c) => c.status === 'ativo') || ciclos[0];
-  const [ap, meu] = ciclo ? await Promise.all([api(`/metas/ciclos/${ciclo.id}/apuracao`), api(`/metas/ciclos/${ciclo.id}/meu-bonus`)]) : [null, null];
-  let html = `<div class="cabecalho"><div><h1>Olá, ${esc(estado.usuario.nome.split(' ')[0])}</h1><div class="muted">Painel de gestão${ehDiretoria() ? '' : ' — dados das suas áreas'}</div></div>
-    <div class="acoes">${temModulo('indicadores') && ehGestorOuMais() ? '<a class="btn pri" href="#/lancar">Lançamento rápido</a>' : ''}</div></div>`;
+  const [ap, meu] = ciclo ? await Promise.all([mostraMetas ? api(`/metas/ciclos/${ciclo.id}/apuracao`) : null,
+    visao !== 'kpis' ? api(`/metas/ciclos/${ciclo.id}/meu-bonus`) : null]) : [null, null];
+  const seletor = comKpi && comMetas ? `<nav class="visao-seletor" aria-label="Visão do painel">${[['tudo', 'Tudo'], ['kpis', 'KPIs'], ['metas', 'Metas']]
+    .map(([v, t]) => `<a href="#/?visao=${v}" class="${visao === v ? 'ativo' : ''}"${visao === v ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>` : '';
+  let html = `<div class="cabecalho"><div><h1>Olá, ${esc(estado.usuario.nome.split(' ')[0])}</h1><div class="muted">Painel de gestão${veTodasAreas() ? '' : ' — dados das suas áreas'}</div></div>
+    <div class="acoes">${seletor}${mostraKpi && pode('kpi.lancar') ? '<a class="btn pri" href="#/lancar">Lançamento rápido</a>' : ''}</div></div>`;
   if (meu?.participa) {
     html += `<a class="card destaque clicavel" href="#/metas?ciclo=${meu.ciclo.id}&aba=individuais"><div class="depto-topo"><div><h2 style="margin:0">Meu bônus — ${esc(meu.ciclo.nome)}</h2>
       <div class="muted">Nota final ${pct(meu.nota_final)} · ${meu.meses_elegiveis}/${meu.meses_ciclo} meses elegíveis${meu.redutor_pct ? ` · redutor ${pct(meu.redutor_pct)}` : ''}</div>
@@ -52,7 +65,8 @@ rota('/', async (el) => {
   }
   if (pi) {
     html += `<div class="grid resumo-painel" style="margin-bottom:16px">
-      ${stat('Indicadores ativos', pi.total_indicadores, '', '', '#/indicadores')}
+      ${stat('KPIs ativos', pi.total_indicadores, '', '', '#/indicadores')}
+      ${pi.ligados_metas ? stat('Ligados a metas', pi.ligados_metas, '', '', '#/indicadores?grupo=meta') : ''}
       ${stat('Atingidos', pi.status.atingido, 'ok', '', '#/indicadores?status=atingido')}
       ${stat('Em atenção', pi.status.atencao, 'at', '', '#/indicadores?status=atencao')}
       ${stat('Em desvio', pi.status.desvio, 'er', '', '#/indicadores?status=desvio')}
@@ -77,12 +91,14 @@ rota('/', async (el) => {
     html += `<div class="card"><div class="depto-topo"><h2 style="margin:0">Metas bonificáveis — ${esc(ap.ciclo.nome)} ${selo(ap.ciclo.status)}</h2><a class="btn peq" href="#/metas?ciclo=${ap.ciclo.id}">Abrir scorecard</a></div>
       ${g?.definido ? `<p>${selo(g.atingido ? 'atingido' : g.apurado ? 'desvio' : 'pendente', g.atingido ? 'Gatilho corporativo atingido' : g.apurado ? 'Gatilho corporativo NÃO atingido' : 'Gatilho corporativo a apurar')} <span class="muted">${esc(g.descricao || '')} ≥ ${fmt(g.minimo)}</span></p>` : ''}
       <div class="grid g4" style="margin-bottom:12px">${stat('Nota média', pct(ap.totais.nota_media), '', '', `#/metas?ciclo=${ap.ciclo.id}`)}
-        ${ehDiretoria() ? stat('Bônus-alvo', moeda(ap.totais.valor_base), '', '', `#/metas?ciclo=${ap.ciclo.id}`) + stat('Bônus apurado', moeda(ap.totais.bonus), 'ok', '', `#/metas?ciclo=${ap.ciclo.id}&aba=individuais`) : ''}</div>
-      <div class="tabela-wrap"><table><thead><tr><th>Departamento</th><th>Nota</th>${ehDiretoria() ? '<th class="num">Bônus</th>' : ''}<th>Apuração</th></tr></thead><tbody>
-      ${ap.departamentos.map((d) => `<tr><td><a href="#/metas?ciclo=${ap.ciclo.id}">${esc(d.departamento)}</a></td><td style="min-width:180px">${barra(d.nota)}</td>${ehDiretoria() ? `<td class="num">${moeda(d.bonus)}</td>` : ''}<td>${selo(d.status_apuracao)}</td></tr>`).join('')}
+        ${pode('metas.valores') ? stat('Bônus-alvo', moeda(ap.totais.valor_base), '', '', `#/metas?ciclo=${ap.ciclo.id}`) + stat('Bônus apurado', moeda(ap.totais.bonus), 'ok', '', `#/metas?ciclo=${ap.ciclo.id}&aba=individuais`) : ''}</div>
+      <div class="tabela-wrap"><table><thead><tr><th>Departamento</th><th>Nota</th>${pode('metas.valores') ? '<th class="num">Bônus</th>' : ''}<th>Apuração</th></tr></thead><tbody>
+      ${ap.departamentos.map((d) => `<tr><td><a href="#/metas?ciclo=${ap.ciclo.id}">${esc(d.departamento)}</a></td><td style="min-width:180px">${barra(d.nota)}</td>${pode('metas.valores') ? `<td class="num">${moeda(d.bonus)}</td>` : ''}<td>${selo(d.status_apuracao)}</td></tr>`).join('')}
       </tbody></table></div></div>`;
+  } else if (mostraMetas && visao === 'metas') {
+    html += `<div class="card vazio">${ciclo ? `Nenhuma meta bonificável cadastrada no ciclo ${esc(ciclo.nome)}.` : 'Nenhum ciclo de metas cadastrado.'}<br><br><a class="btn" href="#/metas">Abrir Metas</a></div>`;
   }
-  if (!pi && !ap) html += '<div class="card vazio">Nenhum dado disponível.</div>';
+  if (!pi && !ap && !meu?.participa && visao !== 'metas') html += '<div class="card vazio">Nenhum dado disponível.</div>';
   el.innerHTML = html;
   if ($('#cardRanking', el)) await rankingKpis($('#cardRanking', el));
 });
@@ -116,7 +132,7 @@ async function rankingKpis(card) {
 // ============ LANÇAMENTO RÁPIDO (mobile / PWA) ============
 rota('/lancar', async (el, _, q) => {
   const periodo = q.periodo || (() => { const d = new Date(); d.setMonth(d.getMonth() - 1); return d.toISOString().slice(0, 7); })();
-  const lista = (await api('/indicadores')).filter((i) => i.tipo !== 'calculado' && podeEditarDepto(i.departamento_id));
+  const lista = (await api('/indicadores')).filter((i) => i.tipo !== 'calculado' && podeEditarDepto(i.departamento_id, 'kpi.lancar'));
   const meds = await Promise.all(lista.map((i) => api(`/indicadores/${i.id}/medicoes`)));
   const deptos = [...new Map(lista.map((i) => [i.departamento_id, i.departamento])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
   const resps = [...new Set(lista.map((i) => i.responsavel).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));

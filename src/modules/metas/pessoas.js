@@ -47,7 +47,7 @@ function criarPessoasService(db, core, metas) {
     return c;
   }
   function salvarColaborador(d, id) {
-    core.exigirPerfil('diretoria');
+    core.exigir('metas.gerir');
     const temSalario = d.salario !== undefined && d.salario !== null && d.salario !== '';
     if (!veSalario()) {
       // Sem acesso à remuneração: não informa salário; numa alteração, o salário atual é mantido.
@@ -72,7 +72,7 @@ function criarPessoasService(db, core, metas) {
 
   /** Planilha: matricula, nome, email, departamento (nome ou sigla), cargo, salario, admissao, desligamento */
   async function importarColaboradores(nome, conteudo, { simular = false } = {}) {
-    core.exigirPerfil('diretoria');
+    core.exigir('metas.gerir');
     const linhas = await lerPlanilha(nome, conteudo);
     const deptos = db.prepare('SELECT id, nome, sigla FROM departamentos').all();
     const dataDe = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : (/^(\d{2})\/(\d{2})\/(\d{4})$/.test(String(v ?? '').trim())
@@ -112,7 +112,7 @@ function criarPessoasService(db, core, metas) {
       .map((p) => ocultar({ ...p, peso_departamento: p.peso_departamento ?? ciclo.peso_departamento_padrao }));
   }
   function salvarParticipacao(cicloId, colaboradorId, d) {
-    core.exigirPerfil('diretoria');
+    core.exigir('metas.gerir');
     const ciclo = metas.obterCiclo(cicloId);
     E.exigir(ciclo.status !== 'encerrado', 'Ciclo encerrado');
     obterColaborador(colaboradorId);
@@ -129,7 +129,7 @@ function criarPessoasService(db, core, metas) {
   }
   /** Inclui no ciclo todos os colaboradores ativos ainda não participantes. */
   function incluirTodos(cicloId, multiplo = 1) {
-    core.exigirPerfil('diretoria');
+    core.exigir('metas.gerir');
     const ciclo = metas.obterCiclo(cicloId);
     const r = db.prepare(`INSERT OR IGNORE INTO met_participacoes (ciclo_id, colaborador_id, multiplo_salarios)
         SELECT ?, id, ? FROM met_colaboradores WHERE ativo=1 AND admissao <= ? AND (desligamento IS NULL OR desligamento >= ?)`)
@@ -138,7 +138,7 @@ function criarPessoasService(db, core, metas) {
     return { incluidos: r.changes };
   }
   function removerParticipacao(cicloId, colaboradorId) {
-    core.exigirPerfil('diretoria');
+    core.exigir('metas.gerir');
     db.prepare('DELETE FROM met_participacoes WHERE ciclo_id=? AND colaborador_id=?').run(cicloId, colaboradorId);
   }
 
@@ -195,7 +195,7 @@ function criarPessoasService(db, core, metas) {
   }
 
   function exportarIndividuaisCsv(cicloId) {
-    core.exigirPerfil('diretoria');
+    core.exigir('metas.gerir');
     core.exigirRemuneracao();
     const lista = apurarIndividuais(cicloId);
     const esc = (v) => { const s = v === null || v === undefined ? '' : String(v); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };

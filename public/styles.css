@@ -211,6 +211,11 @@ body.sem-sessao .nav, body.sem-sessao .topo-acoes > :not(#temaBtn), body.sem-ses
 .btn.largo { width: 100%; justify-content: center; margin-top: 12px; }
 label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--txt); }
 label.check input { width: auto; }
+fieldset.grupo-perm { border: 1px solid var(--borda); border-radius: 8px; padding: 8px 12px 10px; margin: 10px 0 0; display: grid; gap: 6px; }
+fieldset.grupo-perm legend { font-weight: 600; padding: 0 6px; }
+.visao-seletor { display: inline-flex; border: 1px solid var(--borda); border-radius: 8px; overflow: hidden; }
+.visao-seletor a { padding: 6px 14px; text-decoration: none; color: var(--txt); font-size: 14px; }
+.visao-seletor a.ativo { background: var(--pri); color: var(--pri-txt); }
 label.inline { flex-direction: row; align-items: center; gap: 8px; }
 label.inline input, label.inline select { width: auto; }
 .aviso { padding: 10px 12px; border-radius: 8px; background: var(--ok-bg); color: var(--ok); margin: 10px 0; }

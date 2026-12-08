@@ -13,13 +13,13 @@ module.exports = {
     const s = criarGovernancaService(db, core, { indicadores: modulos.indicadores?.service, metas: modulos.metas?.service });
     notificacoes?.registrarVerificacao('decisoes_atrasadas', () => db.prepare(`SELECT d.*, r.titulo, r.departamento_id FROM gov_decisoes d
         JOIN gov_reunioes r ON r.id=d.reuniao_id WHERE d.status='pendente' AND d.prazo < ?`).all(new Date().toISOString().slice(0, 10))
-      .map((d) => ({ usuarios: [...notificacoes.porNome(d.responsavel), ...(d.departamento_id ? notificacoes.gestoresDe(d.departamento_id) : notificacoes.porPerfil('diretoria'))],
+      .map((d) => ({ usuarios: [...notificacoes.porNome(d.responsavel), ...(d.departamento_id ? notificacoes.gestoresDe(d.departamento_id) : notificacoes.porPermissao('reunioes.editar').filter((id) => { const u = core.obterUsuario(id); return u.perfil !== 'admin' && core.veTudo(u); }))],
         tipo: 'decisao_atrasada', titulo: `Encaminhamento atrasado: ${d.descricao.slice(0, 60)}`, link: `#/reunioes/${d.reuniao_id}`, chave: `decisao:${d.id}:${d.prazo}`,
         mensagem: `O encaminhamento "${d.descricao}" da reunião "${d.titulo}" venceu em ${d.prazo.split('-').reverse().join('/')}.` })));
 
     const r = express.Router();
     const n = (v) => Number(v);
-    r.get('/benchmark', (req, res) => res.json(s.benchmark(req.query)));
+    r.get('/benchmark', (req, res) => { core.exigir('kpi.ver'); res.json(s.benchmark(req.query)); });
     r.get('/reunioes', (req, res) => res.json(s.listarReunioes()));
     r.get('/reunioes/pauta-previa', (req, res) => res.json(s.gerarPauta(req.query.departamento_id ? n(req.query.departamento_id) : null)));
     r.post('/reunioes', (req, res) => res.status(201).json(s.salvarReuniao(req.body)));

@@ -24,7 +24,7 @@ async function formIndicador(i = {}) {
   return `<form><div class="campos">
     <label>Código<input name="codigo" value="${esc(i.codigo)}" placeholder="Ex.: COM-01"></label>
     <label class="largo">Nome *<input name="nome" required value="${esc(i.nome)}"></label>
-    <label>Departamento *<select name="departamento_id" required>${deptoOpcoesEditaveis(i.departamento_id, 'Selecione…')}</select></label>
+    <label>Departamento *<select name="departamento_id" required>${deptoOpcoesEditaveis(i.departamento_id, 'Selecione…', 'kpi.editar')}</select></label>
     <label>Responsável<input name="responsavel" value="${esc(i.responsavel)}" list="dlPessoas"></label>
     <label>Unidade<input name="unidade" value="${esc(i.unidade)}" placeholder="%, R$, dias…"></label>
     <label>Frequência<select name="frequencia">${opcoes([['mensal', 'Mensal'], ['bimestral', 'Bimestral'], ['trimestral', 'Trimestral'], ['semestral', 'Semestral'], ['anual', 'Anual']], i.frequencia || 'mensal')}</select></label>
@@ -128,8 +128,10 @@ const salvarGrupos = () => { try { sessionStorage.setItem('gruposIndicadores', J
 const statusDe = (i) => i.ultima_medicao?.status || 'sem_medicao';
 const ROT_STATUS = [['atingido', 'Atingido', 'ok'], ['atencao', 'Atenção', 'at'], ['desvio', 'Desvio', 'er'], ['sem_medicao', 'Sem medição', '']];
 
+/** Selo "Meta" nos KPIs que alimentam metas bonificáveis (o servidor só informa a quem vê metas). */
+const seloMetas = (i) => (i.metas?.length ? ` <span title="Alimenta: ${esc(i.metas.map((m) => `${m.nome} (${m.ciclo})`).join('; '))}">${selo('ativo', 'meta' + (i.metas.length > 1 ? ' ×' + i.metas.length : ''))}</span>` : '');
 function linhaIndicador(i, comDepto) {
-  return `<tr><td><a href="#/indicadores/${i.id}"><b>${esc(i.codigo ? i.codigo + ' · ' : '')}${esc(i.nome)}</b></a>${i.tipo === 'calculado' ? ' ' + selo('pendente', 'ƒ calculado') : ''}${i.responsavel ? `<div class="muted" style="font-size:12px">${esc(i.responsavel)}</div>` : ''}</td>${comDepto ? `<td>${esc(i.departamento)}</td>` : ''}
+  return `<tr><td><a href="#/indicadores/${i.id}"><b>${esc(i.codigo ? i.codigo + ' · ' : '')}${esc(i.nome)}</b></a>${i.tipo === 'calculado' ? ' ' + selo('pendente', 'ƒ calculado') : ''}${seloMetas(i)}${i.responsavel ? `<div class="muted" style="font-size:12px">${esc(i.responsavel)}</div>` : ''}</td>${comDepto ? `<td>${esc(i.departamento)}</td>` : ''}
     <td class="muted">${esc(faixaTexto(i))}</td>
     <td class="num">${i.ultima_medicao ? fmt(i.ultima_medicao.valor) + ' <span class="muted">' + mesBR(i.ultima_medicao.periodo) + '</span>' : '—'}</td>
     <td>${selo(statusDe(i))}</td><td class="num">${i.desvio_pct === null ? '—' : (i.desvio_pct > 0 ? '+' : '') + fmt(i.desvio_pct, 1) + '%'}</td>
@@ -145,10 +147,12 @@ rota('/indicadores', async (el, _, q) => {
   const base = q.status ? await api('/indicadores?' + qs({ ...q, status: '' })) : lista;
   const conta = (s) => base.filter((i) => statusDe(i) === s).length;
   const urlStatus = (s) => '#/indicadores?' + qs({ ...q, status: q.status === s ? '' : s });
-  el.innerHTML = `<div class="cabecalho"><h1>Indicadores de desempenho</h1><div class="acoes">
-    ${ehGestorOuMais() ? '<a class="btn" href="#/importar">Importar planilha</a><button class="btn pri" id="novo">+ Novo indicador</button>' : ''}</div></div>
+  const comMetas = temModulo('metas') && pode('metas.ver');
+  const titulo = { meta: 'KPIs ligados a metas bonificáveis', kpi: 'KPIs de acompanhamento (sem meta bonificável)' }[comMetas && q.grupo] || 'KPIs — indicadores de desempenho';
+  el.innerHTML = `<div class="cabecalho"><h1>${titulo}</h1><div class="acoes">
+    ${podeAlguma('kpi.lancar', 'kpi.editar') ? '<a class="btn" href="#/importar">Importar planilha</a>' : ''}${pode('kpi.editar') ? '<button class="btn pri" id="novo">+ Novo indicador</button>' : ''}</div></div>
   <div class="resumo-status">
-    <a class="stat clicavel ${q.status ? '' : 'ativo'}" href="${'#/indicadores?' + qs({ ...q, status: '' })}"><div class="rot">Indicadores</div><div class="val">${base.length}</div></a>
+    <a class="stat clicavel ${q.status ? '' : 'ativo'}" href="${'#/indicadores?' + qs({ ...q, status: '' })}"><div class="rot">KPIs</div><div class="val">${base.length}</div></a>
     ${ROT_STATUS.map(([s, t, c]) => `<a class="stat clicavel ${c} ${q.status === s ? 'ativo' : ''}" href="${urlStatus(s)}" title="${q.status === s ? 'Remover filtro' : 'Filtrar: ' + t}"><div class="rot">${t}</div><div class="val">${conta(s)}</div></a>`).join('')}
   </div>
   <div class="card"><form class="filtros" id="filtros" onsubmit="return false">
@@ -156,6 +160,7 @@ rota('/indicadores', async (el, _, q) => {
     <label>Departamento<select name="departamento_id">${deptoOpcoes(q.departamento_id, 'Todos')}</select></label>
     <label>Responsável<select name="responsavel">${await responsavelOpcoes(q.responsavel)}</select></label>
     <label>Status atual<select name="status">${opcoes([['atingido', 'Atingido'], ['atencao', 'Atenção'], ['desvio', 'Desvio'], ['sem_medicao', 'Sem medição']], q.status, 'Todos')}</select></label>
+    ${comMetas ? `<label>Metas bonificáveis<select name="grupo">${opcoes([['meta', 'Ligados a metas'], ['kpi', 'Só acompanhamento']], q.grupo, 'Todos')}</select></label>` : ''}
     ${Object.values(q).some(Boolean) ? '<a class="btn peq" href="#/indicadores">Limpar filtros</a>' : ''}
   </form>
   <div class="barra-lista"><label class="check"><input type="checkbox" id="agrupar" ${prefInd.agrupar !== false ? 'checked' : ''}> Agrupar por área</label>
@@ -181,7 +186,7 @@ rota('/indicadores', async (el, _, q) => {
       return;
     }
     // Agrupado: um bloco recolhível por departamento; filtros/busca ativos abrem todos os blocos
-    const forcarAberto = !!(busca.value.trim() || q.status || q.departamento_id || q.responsavel);
+    const forcarAberto = !!(busca.value.trim() || q.status || q.departamento_id || q.responsavel || q.grupo);
     const cols = COLUNAS_INDICADORES.filter((c) => c.id !== 'departamento');
     const grupos = new Map();
     for (const i of itens) { if (!grupos.has(i.departamento)) grupos.set(i.departamento, []); grupos.get(i.departamento).push(i); }
@@ -224,7 +229,7 @@ rota('/indicadores', async (el, _, q) => {
 function fecharModalSeNavegar() { window.addEventListener('hashchange', fecharModal, { once: true }); }
 
 // ---------- Análises ----------
-function renderAnalise(a, editavel) {
+function renderAnalise(a, editavel, planejavel = editavel) {
   const c = a.conteudo;
   let corpo = '';
   if (a.tecnica === '5w2h') corpo = `<dl>${W2H.map(([k, t]) => (c[k] ? `<dt>${t}</dt><dd>${esc(c[k])}</dd>` : '')).join('')}</dl>`;
@@ -242,7 +247,7 @@ function renderAnalise(a, editavel) {
     corpo = `<div class="arvore"><b>Evento topo:</b> ${esc(c.evento_topo)} <span class="porta">${c.porta}</span><ul>${c.causas.map(no).join('')}</ul></div>`;
   }
   return `<div class="analise"><div class="depto-topo" style="margin:0"><div>${selo('pendente', rot(a.tecnica))} <b>${mesBR(a.periodo)}</b> — valor ${fmt(a.valor)} <span class="muted">· ${esc(a.responsavel || '')} · ${dataBR(a.criado_em)}</span></div>
-    ${editavel ? `<div class="linha-acoes"><button class="btn peq" data-plano-analise="${a.id}">+ Plano de ação</button><button class="btn peq perigo" data-del-analise="${a.id}">Excluir</button></div>` : ''}</div>
+    ${editavel || planejavel ? `<div class="linha-acoes">${planejavel ? `<button class="btn peq" data-plano-analise="${a.id}">+ Plano de ação</button>` : ''}${editavel ? `<button class="btn peq perigo" data-del-analise="${a.id}">Excluir</button>` : ''}</div>` : ''}</div>
     ${corpo}${a.causa_raiz ? `<div class="causa"><b>Causa raiz:</b> ${esc(a.causa_raiz)}</div>` : ''}</div>`;
 }
 
@@ -366,11 +371,14 @@ rota('/indicadores/:id', async (el, { id }, q) => {
   const aba = q.aba || 'geral';
   const [ind, meds, analises, planos, cep] = await Promise.all([api('/indicadores/' + id), api(`/indicadores/${id}/medicoes`), api(`/indicadores/${id}/analises`),
     api('/planos?indicador_id=' + id), api(`/indicadores/${id}/cep`), perspectivasBsc()]);
-  const editavel = podeEditarDepto(ind.departamento_id);
+  const editavel = podeEditarDepto(ind.departamento_id, 'kpi.editar'); // ficha e metas por período
+  const lancavel = podeEditarDepto(ind.departamento_id, 'kpi.lancar'); // medições e análises
+  const planejavel = podeEditarDepto(ind.departamento_id, 'planos.editar');
   const proximo = (() => { const u = meds[meds.length - 1]?.periodo; if (!u) return new Date().toISOString().slice(0, 7); const [a, m] = u.split('-').map(Number); return m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, '0')}`; })();
   const ult = ind.ultima_medicao;
-  el.innerHTML = `<div class="trilha"><a href="#/indicadores">Indicadores</a> / ${esc(ind.departamento)}</div>
-  <div class="cabecalho"><div><h1>${esc(ind.codigo ? ind.codigo + ' · ' : '')}${esc(ind.nome)}</h1><div class="muted">${esc(ind.descricao || '')}</div></div>
+  el.innerHTML = `<div class="trilha"><a href="#/indicadores">KPIs</a> / ${esc(ind.departamento)}</div>
+  <div class="cabecalho"><div><h1>${esc(ind.codigo ? ind.codigo + ' · ' : '')}${esc(ind.nome)}</h1><div class="muted">${esc(ind.descricao || '')}</div>
+    ${ind.metas?.length ? `<div style="margin-top:6px">${selo('ativo', 'Alimenta metas bonificáveis')} ${ind.metas.map((m) => `<a href="#/metas?ciclo=${m.ciclo_id}">${esc(m.nome)}</a> <span class="muted">(${esc(m.ciclo)}${m.individual ? ', individual' : `, peso ${fmt(m.peso)}%`})</span>`).join(' · ')}</div>` : ''}</div>
     ${editavel ? '<div class="acoes"><button class="btn" id="editar">Editar</button><button class="btn perigo" id="excluir">Excluir</button></div>' : ''}</div>
   <div class="grid g4" style="margin-bottom:16px">
     <div class="stat"><div class="rot">Meta / range</div><div style="font-weight:600;margin-top:4px">${esc(faixaTexto(ind))}</div></div>
@@ -388,14 +396,14 @@ rota('/indicadores/:id', async (el, { id }, q) => {
     alvo.innerHTML = `<div class="card"><div class="depto-topo"><h2 style="margin:0">Evolução</h2><label class="check"><input type="checkbox" id="verCep" ${cep.suficiente ? '' : 'disabled'}> Limites de controle (CEP)</label></div><div id="graf">${grafico(ind, meds)}</div>
       ${cep.suficiente ? `<p class="dica">Carta I-MR: média ${fmt(cep.media)}, σ ${fmt(cep.sigma)}. Sinais: ponto fora de ±3σ, 8 pontos seguidos do mesmo lado da média ou 6 em tendência.</p>` : '<p class="dica">São necessárias ao menos 5 medições para a carta de controle.</p>'}</div>
     <div class="card"><h2>Medições</h2>
-      ${editavel && ind.tipo !== 'calculado' ? `<form id="fMed" class="filtros"><label style="min-width:130px">Período<input type="month" name="periodo" value="${proximo}" required></label>
+      ${lancavel && ind.tipo !== 'calculado' ? `<form id="fMed" class="filtros"><label style="min-width:130px">Período<input type="month" name="periodo" value="${proximo}" required></label>
         ${camposLancamento(ind)}
         <label style="flex:1">Comentário<input name="comentario"></label><button class="btn pri">Registrar</button></form>
         ${formaComCalculo(ind.forma_lancamento) ? `<p class="dica" style="margin-top:-4px">O % é calculado automaticamente: ${esc(formulaForma(ind.forma_lancamento, ind.rotulo_realizado, ind.rotulo_base))}.</p>` : ''}` : ''}
       ${ind.tipo === 'calculado' ? '<p class="dica">Valores calculados automaticamente a partir da fórmula.</p>' : ''}
       <div class="tabela-wrap"><table><thead><tr><th>Período</th><th class="num">Valor</th>${meds.some((m) => m.base != null) ? `<th class="num">${esc(ind.rotulo_realizado || 'Realizado')} / ${esc(ind.rotulo_base || 'Base')}</th>` : ''}<th class="num">Meta</th><th>Status</th><th>Comentário</th><th></th></tr></thead><tbody>
       ${[...meds].reverse().map((m) => `<tr><td>${mesBR(m.periodo)}</td><td class="num">${fmt(m.valor)}</td>${meds.some((x) => x.base != null) ? `<td class="num muted">${m.base != null ? `${fmt(m.realizado)} / ${fmt(m.base)}` : '—'}</td>` : ''}<td class="num">${fmt(m.meta)}</td><td>${selo(m.status)}</td><td class="muted">${esc(m.comentario || '')}</td>
-        <td class="linha-acoes">${editavel && m.status !== 'atingido' ? `<button class="btn peq ${m.analise_pendente ? 'pri' : ''}" data-analisar="${m.id}">${m.analise_pendente ? 'Analisar desvio' : 'Nova análise'}</button>` : ''}${editavel && ind.tipo !== 'calculado' ? `<button class="btn peq perigo" data-del-med="${m.id}" aria-label="Excluir medição">✕</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="vazio">Nenhuma medição</td></tr>'}
+        <td class="linha-acoes">${lancavel && m.status !== 'atingido' ? `<button class="btn peq ${m.analise_pendente ? 'pri' : ''}" data-analisar="${m.id}">${m.analise_pendente ? 'Analisar desvio' : 'Nova análise'}</button>` : ''}${lancavel && ind.tipo !== 'calculado' ? `<button class="btn peq perigo" data-del-med="${m.id}" aria-label="Excluir medição">✕</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="vazio">Nenhuma medição</td></tr>'}
       </tbody></table></div></div>`;
     $('#verCep', alvo).onchange = (e) => { $('#graf', alvo).innerHTML = grafico(ind, meds, e.target.checked ? cep : null); };
     if ($('#fMed', alvo)) ligarCalculoRazao($('#fMed', alvo));
@@ -409,8 +417,8 @@ rota('/indicadores/:id', async (el, { id }, q) => {
     }));
   }
   if (aba === 'analises') {
-    alvo.innerHTML = `<div class="grid g2"><div class="card"><h2>Análises de desvio</h2>${analises.map((a) => renderAnalise(a, editavel)).join('') || vazio('Nenhuma análise registrada')}</div>
-      <div class="card"><div class="depto-topo"><h2 style="margin:0">Planos de ação</h2>${editavel ? '<button class="btn peq" id="novoPlano">+ Novo plano</button>' : ''}</div>
+    alvo.innerHTML = `<div class="grid g2"><div class="card"><h2>Análises de desvio</h2>${analises.map((a) => renderAnalise(a, lancavel, planejavel)).join('') || vazio('Nenhuma análise registrada')}</div>
+      <div class="card"><div class="depto-topo"><h2 style="margin:0">Planos de ação</h2>${planejavel ? '<button class="btn peq" id="novoPlano">+ Novo plano</button>' : ''}</div>
         ${planos.map((p) => `<div class="alerta"><div style="flex:1"><a href="#/planos/${p.id}"><b>${esc(p.titulo)}</b></a><div class="muted" style="font-size:12px">${p.acoes.length} ações · prazo ${dataBR(p.prazo_final)} · ${moeda(p.custo_total)}${p.prioridade ? ` · GUT ${p.prioridade}` : ''}</div>${barra(p.progresso, 100)}</div>
           <div>${p.fase_pdca ? selo('pendente', rot(p.fase_pdca)) : ''} ${selo(p.status)} ${p.acoes_atrasadas ? selo('atrasada', p.acoes_atrasadas + ' atrasada(s)') : ''}</div></div>`).join('') || vazio('Nenhum plano')}</div></div>`;
   }
@@ -428,7 +436,7 @@ rota('/indicadores/:id', async (el, { id }, q) => {
     alvo.innerHTML = `<div class="card"><h2>Histórico de alterações da ficha</h2>${vs.map((v) => `<div class="versao"><div class="muted" style="font-size:12px">${dataHoraBR(v.criado_em)} · ${esc(v.usuario || '')}</div>
       <ul>${Object.keys(v.dados_novos).map((k) => `<li><b>${esc(k)}</b>: ${esc(v.dados_anteriores[k] ?? '—')} → ${esc(v.dados_novos[k] ?? '—')}</li>`).join('')}</ul>${v.justificativa ? `<div class="causa"><b>Justificativa:</b> ${esc(v.justificativa)}</div>` : ''}</div>`).join('') || vazio('Nenhuma alteração registrada')}</div>`;
   }
-  if (aba === 'colab') await painelColaboracao(alvo, 'indicadores', 'indicador', id, { podeAnexar: editavel });
+  if (aba === 'colab') await painelColaboracao(alvo, 'indicadores', 'indicador', id, { podeAnexar: editavel || lancavel || planejavel });
 
   if ($('#editar', el)) $('#editar', el).onclick = tentar(async () => { const c = abrirModal('Editar indicador', await formIndicador(ind), async (d) => { await api('/indicadores/' + id, { metodo: 'PUT', corpo: d }); cacheObjetivos = null; cacheResponsaveis = null; toast('Indicador atualizado'); }, { largo: true }); ligarFormIndicador(c); });
   if ($('#excluir', el)) $('#excluir', el).onclick = tentar(async () => { if (!confirmar('Excluir o indicador e todo o histórico (medições, análises e planos)?')) return; await api('/indicadores/' + id, { metodo: 'DELETE' }); irPara('#/indicadores'); toast('Indicador excluído'); });
@@ -446,7 +454,7 @@ rota('/indicadores/:id', async (el, { id }, q) => {
 // ---------- Importação ----------
 rota('/importar', async (el) => {
   el.innerHTML = `<div class="cabecalho"><h1>Importar planilhas</h1></div>
-  <div class="card"><h2>1. Cadastro de indicadores (fichas)</h2>
+  <div class="card" ${pode('kpi.editar') ? '' : 'hidden'}><h2>1. Cadastro de indicadores (fichas)</h2>
     <p>Crie ou atualize vários indicadores de uma vez. Uma linha por indicador; obrigatórias para criar: <code>nome</code>, <code>departamento</code>, <code>polaridade</code> e <code>meta</code>.
     Se o <code>codigo</code> já existir, o indicador é <b>atualizado</b> (células vazias mantêm o valor atual).</p>
     <p class="dica">O modelo Excel traz listas de valores (departamentos, polaridades, frequências, perspectivas e objetivos) e uma aba de instruções.
@@ -454,7 +462,7 @@ rota('/importar', async (el) => {
     <div class="filtros"><a class="btn peq" href="/api/indicadores/fichas/modelo">Baixar modelo com os indicadores atuais</a><a class="btn peq" href="/api/indicadores/fichas/modelo?vazio=1">Baixar modelo vazio</a></div>
     <form id="fFichas" class="filtros" style="margin-top:12px"><label style="flex:1">Arquivo<input type="file" name="arquivo" accept=".csv,.xlsx" required></label>
     <button type="button" class="btn" id="simularFichas">Validar (simulação)</button><button class="btn pri">Importar indicadores</button></form><div id="resultadoFichas"></div></div>
-  <div class="card"><h2>2. Medições (resultados)</h2>
+  <div class="card" ${pode('kpi.lancar') ? '' : 'hidden'}><h2>2. Medições (resultados)</h2>
     <p>Envie uma planilha <b>.xlsx</b> ou <b>.csv</b> (separador ; ou ,) com as colunas <code>codigo</code>, <code>periodo</code> e <code>valor</code> — ou <code>realizado</code> e <code>base</code>
     nos indicadores "Realizado ÷ Base", em que o % é calculado — e, opcionalmente, <code>comentario</code>. Períodos aceitos: <code>2026-03</code>, <code>03/2026</code> ou uma data. Valores podem usar vírgula decimal.</p>
     <p class="dica">O modelo já vem com os indicadores que você pode lançar e o período escolhido; a coluna <code>como_lancar</code> diz o que preencher em cada linha
@@ -476,7 +484,7 @@ rota('/importar', async (el) => {
   const porId = new Map(deps.map((d) => [d.id, d]));
   const acima = (id) => { const r = []; for (let d = porId.get(id), n = 0; d && n < 20; d = porId.get(d.pai_id), n++) r.push(d.id); return r; };
   const sob = (id, raiz) => !raiz || acima(id).includes(raiz);
-  const lancaveis = (await api('/indicadores')).filter((i) => i.codigo && i.tipo !== 'calculado' && podeEditarDepto(i.departamento_id));
+  const lancaveis = (await api('/indicadores')).filter((i) => i.codigo && i.tipo !== 'calculado' && podeEditarDepto(i.departamento_id, 'kpi.lancar'));
   const comInd = (id) => lancaveis.some((i) => sob(i.departamento_id, id)); // só áreas com indicadores a lançar
   const sel = (id) => $('#' + id, el);
   const preencher = (id, itens, vazioTxt) => {
@@ -534,9 +542,9 @@ rota('/mapa', async (el) => {
   const todos = m.perspectivas.flatMap((p) => p.objetivos);
   const nome = (id) => todos.find((o) => o.id === id)?.nome || '';
   el.innerHTML = `<div class="cabecalho"><div><h1>Mapa estratégico</h1><div class="muted">Balanced Scorecard — objetivos por perspectiva e situação dos indicadores vinculados</div></div>
-    <div class="acoes">${ehAdmin() ? '<a class="btn" href="#/admin/config">Editar perspectivas</a>' : ''}${ehDiretoria() ? '<button class="btn pri" id="novoObj">+ Objetivo</button>' : ''}</div></div>
+    <div class="acoes">${pode('admin.config') ? '<a class="btn" href="#/admin/config">Editar perspectivas</a>' : ''}${pode('kpi.estrategia') ? '<button class="btn pri" id="novoObj">+ Objetivo</button>' : ''}</div></div>
     <div class="mapa">${m.perspectivas.map((p) => `<section class="perspectiva"><h2>${esc(p.nome)}</h2><div class="objetivos">
-      ${p.objetivos.map((o) => `<article class="objetivo ${o.situacao}"><div class="depto-topo" style="margin:0"><b>${esc(o.nome)}</b>${ehDiretoria() ? `<button class="link-btn" data-edit-obj="${o.id}">editar</button>` : ''}</div>
+      ${p.objetivos.map((o) => `<article class="objetivo ${o.situacao}"><div class="depto-topo" style="margin:0"><b>${esc(o.nome)}</b>${pode('kpi.estrategia') ? `<button class="link-btn" data-edit-obj="${o.id}">editar</button>` : ''}</div>
         ${o.descricao ? `<div class="muted" style="font-size:12px">${esc(o.descricao)}</div>` : ''}
         <div class="obj-inds">${o.indicadores.map((i) => `<a href="#/indicadores/${i.id}" class="selo ${i.status}" title="${esc(i.departamento)}">${esc(i.codigo || i.nome)}</a>`).join('') || '<span class="muted" style="font-size:12px">sem indicadores</span>'}</div>
         ${o.contribui_para.length ? `<div class="muted" style="font-size:12px">→ contribui para: ${o.contribui_para.map((x) => esc(nome(x))).join(', ')}</div>` : ''}</article>`).join('') || '<p class="muted">Nenhum objetivo</p>'}</div></section>`).join('')}</div>

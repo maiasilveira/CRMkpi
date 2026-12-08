@@ -97,5 +97,20 @@ module.exports = function migrarCore(db) {
     (d) => addColuna(d, 'usuarios', 'ver_remuneracao', 'INTEGER NOT NULL DEFAULT 0'),
     // v5 — gestor do nó da estrutura vinculado a um usuário (o campo "gestor" texto continua como alternativa)
     (d) => addColuna(d, 'departamentos', 'gestor_usuario_id', 'INTEGER REFERENCES usuarios(id)'),
+    // v6 — perfis de acesso configuráveis (os 4 perfis fixos viram perfis de sistema com as mesmas permissões)
+    (d) => {
+      d.exec(`CREATE TABLE IF NOT EXISTS perfis (
+        codigo TEXT PRIMARY KEY,
+        nome TEXT NOT NULL UNIQUE,
+        descricao TEXT,
+        escopo TEXT NOT NULL DEFAULT 'area',      -- tudo | area
+        permissoes TEXT NOT NULL DEFAULT '[]',    -- JSON com os códigos de src/core/permissoes.js
+        sistema INTEGER NOT NULL DEFAULT 0,
+        criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+      )`);
+      const { PADRAO } = require('./permissoes');
+      const ins = d.prepare('INSERT OR IGNORE INTO perfis (codigo, nome, descricao, escopo, permissoes, sistema) VALUES (?,?,?,?,?,1)');
+      for (const p of PADRAO) ins.run(p.codigo, p.nome, p.descricao, p.escopo, JSON.stringify(p.permissoes));
+    },
   ]);
 };
