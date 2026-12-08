@@ -103,8 +103,22 @@ function criarIndicadoresService(db, core) {
     const lista = db.prepare(`SELECT i.*, d.nome AS departamento FROM ind_indicadores i
         JOIN departamentos d ON d.id = i.departamento_id
         ${cond.length ? 'WHERE ' + cond.join(' AND ') : ''} ORDER BY d.nome, i.nome`).all(...args).map(enriquecer);
+    // Gerência e diretoria de cada área (a própria área ou a primeira acima dela de cada nível), para agrupar e filtrar a lista
+    const deps = new Map(db.prepare('SELECT id, nome, tipo, pai_id FROM departamentos').all().map((d) => [d.id, d]));
+    const hier = new Map();
+    const hierarquia = (id) => {
+      if (!hier.has(id)) {
+        const h = { gerencia_id: null, gerencia: null, diretoria_id: null, diretoria: null };
+        for (let d = deps.get(id), n = 0; d && n < 20; d = deps.get(d.pai_id), n++) {
+          if (d.tipo === 'gerencia' && !h.gerencia_id) { h.gerencia_id = d.id; h.gerencia = d.nome; }
+          if (d.tipo === 'diretoria' && !h.diretoria_id) { h.diretoria_id = d.id; h.diretoria = d.nome; }
+        }
+        hier.set(id, h);
+      }
+      return hier.get(id);
+    };
     const mapa = metasLigadas();
-    let saida = mapa ? lista.map((i) => ({ ...i, metas: mapa.get(i.id) || [] })) : lista;
+    let saida = lista.map((i) => ({ ...i, ...hierarquia(i.departamento_id), ...(mapa ? { metas: mapa.get(i.id) || [] } : {}) }));
     // grupo: "meta" = ligados a metas bonificáveis; "kpi" = só acompanhamento (sem meta ligada)
     if (mapa && grupo === 'meta') saida = saida.filter((i) => i.metas.length);
     if (mapa && grupo === 'kpi') saida = saida.filter((i) => !i.metas.length);

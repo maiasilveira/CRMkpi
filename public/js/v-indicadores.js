@@ -120,13 +120,14 @@ const COLUNAS_INDICADORES = [
 let ordemIndicadores = null;
 try { ordemIndicadores = JSON.parse(sessionStorage.getItem('ordemIndicadores') || 'null'); } catch { ordemIndicadores = null; }
 
-// Preferências de visualização (por navegador): agrupar por área e grupos abertos
+// Preferências de visualização (por navegador): ordem dos cards de área
 const prefInd = (() => { try { return JSON.parse(localStorage.getItem('prefIndicadores') || '{}'); } catch { return {}; } })();
 const salvarPrefInd = () => { try { localStorage.setItem('prefIndicadores', JSON.stringify(prefInd)); } catch { /* sem armazenamento */ } };
-let gruposAbertos = (() => { try { return new Set(JSON.parse(sessionStorage.getItem('gruposIndicadores') || '[]')); } catch { return new Set(); } })();
-const salvarGrupos = () => { try { sessionStorage.setItem('gruposIndicadores', JSON.stringify([...gruposAbertos])); } catch { /* sem armazenamento */ } };
 const statusDe = (i) => i.ultima_medicao?.status || 'sem_medicao';
-const ROT_STATUS = [['atingido', 'Atingido', 'ok'], ['atencao', 'Atenção', 'at'], ['desvio', 'Desvio', 'er'], ['sem_medicao', 'Sem medição', '']];
+const ROT_STATUS = [['atingido', 'Atingido', 'ok'], ['atencao', 'Em atenção', 'at'], ['desvio', 'Em desvio', 'er'], ['sem_medicao', 'Sem medição', '']];
+const COR_STATUS = { atingido: 'var(--ok)', atencao: 'var(--at)', desvio: 'var(--er)', sem_medicao: 'var(--borda)' };
+const ORDEM_AREAS = [['nome', 'Nome'], ['criticas', 'Mais críticas primeiro'], ['qtd', 'Mais KPIs']];
+const SEM_GERENCIA = '0';
 
 /** Selo "Meta" nos KPIs que alimentam metas bonificáveis (o servidor só informa a quem vê metas). */
 const seloMetas = (i) => (i.metas?.length ? ` <span title="Alimenta: ${esc(i.metas.map((m) => `${m.nome} (${m.ciclo})`).join('; '))}">${selo('ativo', 'meta' + (i.metas.length > 1 ? ' ×' + i.metas.length : ''))}</span>` : '');
@@ -139,88 +140,98 @@ function linhaIndicador(i, comDepto) {
     <td>${i.analises_pendentes ? selo('desvio', i.analises_pendentes + ' sem análise') : ''} ${i.planos_abertos ? selo('em_andamento', i.planos_abertos + ' plano(s)') : ''}</td></tr>`;
 }
 
+/** Agrupa os KPIs por área: [{ id, nome, gerencia, inds, n: {status: qtd} }]. */
+function areasDe(inds) {
+  const m = new Map();
+  for (const i of inds) {
+    if (!m.has(i.departamento_id)) m.set(i.departamento_id, { id: i.departamento_id, nome: i.departamento, gerencia: i.gerencia, gerencia_id: i.gerencia_id, diretoria: i.diretoria, diretoria_id: i.diretoria_id, inds: [] });
+    m.get(i.departamento_id).inds.push(i);
+  }
+  return [...m.values()].map((a) => ({ ...a, n: Object.fromEntries(ROT_STATUS.map(([s]) => [s, a.inds.filter((i) => statusDe(i) === s).length])) }));
+}
+function ordenarAreas(areas, ordem) {
+  const nome = (a, b) => COMPARA_TEXTO.compare(a.nome, b.nome);
+  if (ordem === 'criticas') return areas.sort((a, b) => (b.n.desvio * 1000 + b.n.atencao) - (a.n.desvio * 1000 + a.n.atencao) || nome(a, b));
+  if (ordem === 'qtd') return areas.sort((a, b) => b.inds.length - a.inds.length || nome(a, b));
+  return areas.sort(nome);
+}
+const seloContagens = (n) => ROT_STATUS.map(([s, t]) => (n[s] ? `<span class="selo ${s}">${n[s]} ${t.replace('Em ', '').toLowerCase()}</span>` : '')).join('');
+/** Gerência mostrada no card/área: a própria área quando ela é a gerência; a diretoria quando não há gerência acima. */
+const rotuloGerencia = (a) => (a.gerencia_id === a.id ? 'Gerência' : a.diretoria_id === a.id ? 'Diretoria' : a.gerencia || (a.diretoria ? `${a.diretoria} (sem gerência)` : 'Sem gerência'));
+
+function cardArea(a, link, mostrarGerencia) {
+  const total = a.inds.length;
+  const medidos = total - a.n.sem_medicao;
+  const resp = [...new Set(a.inds.map((i) => (i.responsavel || '').trim()).filter(Boolean))];
+  const pend = a.inds.reduce((s, i) => s + (i.analises_pendentes || 0), 0);
+  return `<a class="card-area" href="${link}">
+    <div class="card-area-topo"><div><b class="card-area-nome">${esc(a.nome)}</b>${mostrarGerencia ? `<div class="muted card-area-ger">${esc(rotuloGerencia(a))}</div>` : ''}</div>
+      <div class="card-area-total"><b>${total}</b><span class="muted">KPI${total === 1 ? '' : 's'}</span></div></div>
+    <div class="barra-status">${ROT_STATUS.map(([s, t]) => (a.n[s] ? `<span style="width:${(a.n[s] / total) * 100}%;background:${COR_STATUS[s]}" title="${a.n[s]} ${t.toLowerCase()}"></span>` : '')).join('')}</div>
+    <div class="card-area-selos">${seloContagens(a.n)}${pend ? selo('desvio', pend + ' sem análise') : ''}</div>
+    <div class="card-area-rodape muted"><span title="${esc(resp.join(', '))}">${resp.length ? '👤 ' + esc(resp.slice(0, 2).join(', ')) + (resp.length > 2 ? ` +${resp.length - 2}` : '') : 'Sem responsável'}</span>
+      <span>${medidos ? `<b>${Math.round((a.n.atingido / medidos) * 100)}%</b> atingidos` : 'sem medições'}</span></div></a>`;
+}
+
 rota('/indicadores', async (el, _, q) => {
-  const lista = (await api('/indicadores?' + qs(q)))
-    // ordem padrão (sem coluna escolhida): pelo código, que segue a sequência da área (OPE-001, OPE-002…)
+  // Uma consulta só (sem área e sem status): áreas, gerências e contagens saem dela
+  const todos = (await api('/indicadores?' + qs({ grupo: q.grupo, responsavel: q.responsavel })))
+    // ordem padrão: pelo código, que segue a sequência da área (OPE-001, OPE-002…)
     .sort((a, b) => COMPARA_TEXTO.compare(a.codigo || '~' + a.nome, b.codigo || '~' + b.nome));
-  // Contagens por status sem o filtro de status (para o resumo continuar útil ao filtrar)
-  const base = q.status ? await api('/indicadores?' + qs({ ...q, status: '' })) : lista;
+  const gerencias = new Map();
+  for (const i of todos) gerencias.set(i.gerencia_id ? String(i.gerencia_id) : SEM_GERENCIA, i.gerencia || 'Sem gerência (direto na diretoria)');
+  const daGerencia = (i) => !q.gerencia || (i.gerencia_id ? String(i.gerencia_id) : SEM_GERENCIA) === q.gerencia;
+  const deptoId = Number(q.departamento_id) || null;
+  // Base das contagens: a área aberta, ou as áreas da gerência escolhida
+  const base = deptoId ? todos.filter((i) => i.departamento_id === deptoId) : todos.filter(daGerencia);
+  const lista = q.status ? base.filter((i) => statusDe(i) === q.status) : base;
   const conta = (s) => base.filter((i) => statusDe(i) === s).length;
-  const urlStatus = (s) => '#/indicadores?' + qs({ ...q, status: q.status === s ? '' : s });
+  const url = (mudar) => '#/indicadores?' + qs({ ...q, ...mudar });
   const comMetas = temModulo('metas') && pode('metas.ver');
   const titulo = { meta: 'KPIs ligados a metas bonificáveis', kpi: 'KPIs de acompanhamento (sem meta bonificável)' }[comMetas && q.grupo] || 'KPIs — indicadores de desempenho';
+  const extras = [q.grupo && comMetas ? ['grupo', q.grupo === 'meta' ? 'ligados a metas' : 'só acompanhamento'] : null, q.responsavel ? ['responsavel', 'responsável: ' + q.responsavel] : null].filter(Boolean);
+
   el.innerHTML = `<div class="cabecalho"><h1>${titulo}</h1><div class="acoes">
     ${podeAlguma('kpi.lancar', 'kpi.editar') ? '<a class="btn" href="#/importar">Importar planilha</a>' : ''}${pode('kpi.editar') ? '<button class="btn pri" id="novo">+ Novo indicador</button>' : ''}</div></div>
-  <div class="resumo-status">
-    <a class="stat clicavel ${q.status ? '' : 'ativo'}" href="${'#/indicadores?' + qs({ ...q, status: '' })}"><div class="rot">KPIs</div><div class="val">${base.length}</div></a>
-    ${ROT_STATUS.map(([s, t, c]) => `<a class="stat clicavel ${c} ${q.status === s ? 'ativo' : ''}" href="${urlStatus(s)}" title="${q.status === s ? 'Remover filtro' : 'Filtrar: ' + t}"><div class="rot">${t}</div><div class="val">${conta(s)}</div></a>`).join('')}
+  <div class="resumo-status resumo-grande">
+    <a class="stat clicavel ${q.status ? '' : 'ativo'}" href="${url({ status: '' })}"><div class="val">${base.length}</div><div class="rot">KPIs ativos</div></a>
+    ${ROT_STATUS.map(([s, t, c]) => `<a class="stat clicavel ${c} ${q.status === s ? 'ativo' : ''}" href="${url({ status: q.status === s ? '' : s })}" title="${q.status === s ? 'Remover filtro' : 'Filtrar: ' + t}"><div class="val">${conta(s)}</div><div class="rot">${t}</div></a>`).join('')}
   </div>
-  <div class="card"><form class="filtros" id="filtros" onsubmit="return false">
-    <label class="busca">Buscar<input type="search" id="buscaInd" placeholder="Código, nome ou responsável" autocomplete="off"></label>
-    <label>Departamento<select name="departamento_id">${deptoOpcoes(q.departamento_id, 'Todos')}</select></label>
-    <label>Responsável<select name="responsavel">${await responsavelOpcoes(q.responsavel)}</select></label>
-    <label>Status atual<select name="status">${opcoes([['atingido', 'Atingido'], ['atencao', 'Atenção'], ['desvio', 'Desvio'], ['sem_medicao', 'Sem medição']], q.status, 'Todos')}</select></label>
-    ${comMetas ? `<label>Metas bonificáveis<select name="grupo">${opcoes([['meta', 'Ligados a metas'], ['kpi', 'Só acompanhamento']], q.grupo, 'Todos')}</select></label>` : ''}
-    ${Object.values(q).some(Boolean) ? '<a class="btn peq" href="#/indicadores">Limpar filtros</a>' : ''}
-  </form>
-  <div class="barra-lista"><label class="check"><input type="checkbox" id="agrupar" ${prefInd.agrupar !== false ? 'checked' : ''}> Agrupar por área</label>
-    <span id="acoesGrupos"><button type="button" class="link-btn" id="abrirTodos">Expandir todos</button> · <button type="button" class="link-btn" id="fecharTodos">Recolher todos</button></span>
-    <span class="muted" id="contagemInd"></span></div>
-  <div id="tabIndicadores"></div></div>`;
+  <div id="corpoInd"></div>`;
+  const corpo = $('#corpoInd', el);
+  const chips = extras.length ? `<div class="filtros-extra muted">Filtro: ${extras.map(([k, t]) => `<a class="selo" href="${url({ [k]: '' })}" title="Remover filtro">${esc(t)} ✕</a>`).join(' ')}</div>` : '';
 
-  const busca = $('#buscaInd', el);
-  const filtrados = () => {
-    const t = busca.value.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-    if (!t) return lista;
-    return lista.filter((i) => `${i.codigo || ''} ${i.nome} ${i.responsavel || ''} ${i.departamento}`.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(t));
-  };
-  const desenhar = () => {
-    const itens = filtrados();
-    const agrupar = $('#agrupar', el).checked;
-    $('#acoesGrupos', el).hidden = !agrupar;
-    $('#contagemInd', el).textContent = `${itens.length} de ${base.length} indicador(es)`;
-    if (!itens.length) { $('#tabIndicadores', el).innerHTML = vazio('Nenhum indicador encontrado'); return; }
-    if (!agrupar) {
-      $('#tabIndicadores', el).innerHTML = `<div class="tabela-wrap"><table class="compacta"><thead>${cabecalhoOrdenavel(COLUNAS_INDICADORES, ordemIndicadores)}</thead><tbody>
-        ${ordenarLista(itens, COLUNAS_INDICADORES, ordemIndicadores).map((i) => linhaIndicador(i, true)).join('')}</tbody></table></div>`;
-      return;
-    }
-    // Agrupado: um bloco recolhível por departamento; filtros/busca ativos abrem todos os blocos
-    const forcarAberto = !!(busca.value.trim() || q.status || q.departamento_id || q.responsavel || q.grupo);
+  if (!deptoId) {
+    // ---------- Cards por área ----------
+    const ordem = prefInd.ordemAreas || 'nome';
+    const areas = ordenarAreas(areasDe(lista), ordem);
+    const gers = [...gerencias.entries()].sort((a, b) => (a[0] === SEM_GERENCIA) - (b[0] === SEM_GERENCIA) || COMPARA_TEXTO.compare(a[1], b[1]));
+    corpo.innerHTML = `<div class="filtros-areas">
+        <label>Gerência<select id="fGerencia">${opcoes(gers, q.gerencia, 'Todas as gerências')}</select></label>
+        <label>Ordenar áreas por<select id="fOrdem">${opcoes(ORDEM_AREAS, ordem)}</select></label></div>${chips}
+      ${areas.length ? `<div class="grade-areas">${areas.map((a) => cardArea(a, url({ departamento_id: a.id }), !q.gerencia)).join('')}</div>` : vazio('Nenhum indicador nessa combinação de filtros')}`;
+    $('#fGerencia', corpo).onchange = (e) => irPara(url({ gerencia: e.target.value }));
+    $('#fOrdem', corpo).onchange = (e) => { prefInd.ordemAreas = e.target.value; salvarPrefInd(); render(); };
+  } else {
+    // ---------- Uma área: tabela dos KPIs, com navegação entre as áreas (na ordem e nos filtros dos cards) ----------
+    const vizinhas = ordenarAreas(areasDe((q.status ? todos.filter((i) => statusDe(i) === q.status) : todos).filter(daGerencia)), prefInd.ordemAreas || 'nome');
+    const pos = vizinhas.findIndex((a) => a.id === deptoId);
+    const area = areasDe(base)[0] || { id: deptoId, nome: estado.departamentos.find((d) => d.id === deptoId)?.nome || 'Área', n: {} };
+    const ir = (a, t) => (a ? `<a href="${url({ departamento_id: a.id })}" title="${esc(a.nome)}">${t}</a>` : `<span class="desab">${t}</span>`);
+    const nav = pos >= 0 && vizinhas.length > 1 ? `<span class="nav-area">${ir(vizinhas[pos - 1], '‹ anterior')}<span class="muted">${pos + 1} de ${vizinhas.length}</span>${ir(vizinhas[pos + 1], 'próxima ›')}</span>` : '';
     const cols = COLUNAS_INDICADORES.filter((c) => c.id !== 'departamento');
-    const grupos = new Map();
-    for (const i of itens) { if (!grupos.has(i.departamento)) grupos.set(i.departamento, []); grupos.get(i.departamento).push(i); }
-    $('#tabIndicadores', el).innerHTML = [...grupos.entries()].sort((a, b) => a[0].localeCompare(b[0], 'pt-BR')).map(([dep, inds]) => {
-      const aberto = forcarAberto || gruposAbertos.has(dep);
-      const resumo = ROT_STATUS.map(([s, t]) => { const n = inds.filter((i) => statusDe(i) === s).length; return n ? `<span class="selo ${s}" title="${t}">${n} ${t.toLowerCase()}</span>` : ''; }).join(' ');
-      const pend = inds.reduce((s, i) => s + (i.analises_pendentes || 0), 0);
-      return `<section class="grupo-ind ${aberto ? 'aberto' : ''}">
-        <button type="button" class="grupo-cab" data-grupo="${esc(dep)}" aria-expanded="${aberto}"><span class="seta-grupo" aria-hidden="true">▸</span>
-          <b>${esc(dep)}</b><span class="muted">${inds.length} indicador(es)</span><span class="grupo-resumo">${resumo}${pend ? ` ${selo('desvio', pend + ' sem análise')}` : ''}</span></button>
-        ${aberto ? `<div class="tabela-wrap"><table class="compacta"><thead>${cabecalhoOrdenavel(cols, ordemIndicadores)}</thead><tbody>
-          ${ordenarLista(inds, cols, ordemIndicadores).map((i) => linhaIndicador(i, false)).join('')}</tbody></table></div>` : ''}
-      </section>`;
-    }).join('');
-  };
-  desenhar();
-  let tBusca; busca.addEventListener('input', () => { clearTimeout(tBusca); tBusca = setTimeout(desenhar, 150); });
-  $('#agrupar', el).addEventListener('change', (e) => { e.stopPropagation(); prefInd.agrupar = e.target.checked; salvarPrefInd(); desenhar(); });
-  $('#abrirTodos', el).onclick = () => { lista.forEach((i) => gruposAbertos.add(i.departamento)); salvarGrupos(); desenhar(); };
-  $('#fecharTodos', el).onclick = () => { gruposAbertos.clear(); salvarGrupos(); desenhar(); };
-  $('#tabIndicadores', el).addEventListener('click', (e) => {
-    const b = e.target.closest('[data-grupo]'); if (!b) return;
-    const dep = b.dataset.grupo;
-    if (gruposAbertos.has(dep)) gruposAbertos.delete(dep); else gruposAbertos.add(dep);
-    salvarGrupos(); desenhar();
-    $(`[data-grupo="${CSS.escape(dep)}"]`, el)?.focus();
-  });
-  ligarOrdenacao($('#tabIndicadores', el), () => ordemIndicadores, (nova) => {
-    ordemIndicadores = nova;
-    try { sessionStorage.setItem('ordemIndicadores', JSON.stringify(nova)); } catch { /* sem armazenamento */ }
-    desenhar();
-    $(`[data-ordenar="${nova.col}"]`, el)?.focus();
-  });
-  $('#filtros', el).addEventListener('change', (e) => { if (e.target.id === 'buscaInd') return; const d = dadosForm(e.currentTarget); delete d.buscaInd; irPara('#/indicadores?' + qs(d)); });
+    const tabela = () => (lista.length ? `<div class="tabela-wrap"><table class="compacta"><thead>${cabecalhoOrdenavel(cols, ordemIndicadores)}</thead><tbody>
+        ${ordenarLista(lista, cols, ordemIndicadores).map((i) => linhaIndicador(i, false)).join('')}</tbody></table></div>` : vazio('Nenhum indicador nessa combinação de filtros'));
+    corpo.innerHTML = `<div class="card"><div class="trilha-ind"><span><a class="btn peq" href="${url({ departamento_id: '' })}">‹ Áreas</a>
+        <b class="area-titulo">${esc(area.nome)}</b> <span class="muted">${lista.length} KPI${lista.length === 1 ? '' : 's'}${area.inds ? ' · ' + esc(rotuloGerencia(area)) : ''}</span></span>${nav}</div>
+      ${chips}<div id="tabIndicadores">${tabela()}</div></div>`;
+    ligarOrdenacao($('#tabIndicadores', corpo), () => ordemIndicadores, (nova) => {
+      ordemIndicadores = nova;
+      try { sessionStorage.setItem('ordemIndicadores', JSON.stringify(nova)); } catch { /* sem armazenamento */ }
+      $('#tabIndicadores', corpo).innerHTML = tabela();
+      $(`[data-ordenar="${nova.col}"]`, el)?.focus();
+    });
+  }
   if ($('#novo', el)) $('#novo', el).onclick = tentar(async () => {
     const corpo = abrirModal('Novo indicador', await formIndicador(), async (d) => { const n = await api('/indicadores', { metodo: 'POST', corpo: d }); cacheObjetivos = null; cacheResponsaveis = null; irPara('#/indicadores/' + n.id); toast('Indicador criado'); return false; }, { largo: true });
     ligarFormIndicador(corpo); fecharModalSeNavegar();
