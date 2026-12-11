@@ -112,5 +112,17 @@ module.exports = function migrarCore(db) {
       const ins = d.prepare('INSERT OR IGNORE INTO perfis (codigo, nome, descricao, escopo, permissoes, sistema) VALUES (?,?,?,?,?,1)');
       for (const p of PADRAO) ins.run(p.codigo, p.nome, p.descricao, p.escopo, JSON.stringify(p.permissoes));
     },
+    // v7 — cadastro de pessoas (responsável e gestor imediato com grafia padronizada; não exige login)
+    `CREATE TABLE IF NOT EXISTS pessoas (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      nome TEXT NOT NULL,
+      email TEXT COLLATE NOCASE,
+      departamento_id INTEGER REFERENCES departamentos(id),
+      gestor_id INTEGER REFERENCES pessoas(id),
+      usuario_id INTEGER REFERENCES usuarios(id),
+      ativo INTEGER NOT NULL DEFAULT 1,
+      criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS ix_pessoas_gestor ON pessoas(gestor_id);`,
   ]);
 };

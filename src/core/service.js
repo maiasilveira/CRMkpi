@@ -5,6 +5,7 @@ const { usuarioAtual } = require('./contexto');
 const { hashSenha, conferirSenha, tokenAleatorio, sha256 } = require('./senhas');
 
 const { PERMISSOES, CODIGOS, EDICAO } = require('./permissoes');
+const { criarPessoasService } = require('./pessoas');
 
 const PERFIS = ['admin', 'diretoria', 'gestor', 'colaborador']; // perfis de sistema (os demais são criados em Administração → Perfis)
 // Níveis da estrutura: empresa → diretoria → gerência → coordenação ("departamento" = área genérica, compatível com cadastros antigos)
@@ -384,8 +385,10 @@ function criarCoreService(db) {
       .map((a) => ({ ...a, dados: a.dados ? JSON.parse(a.dados) : null }));
   }
 
+  const pessoas = criarPessoasService(db, { auditar, exigir });
+
   return {
-    db, eventos, auditar,
+    db, eventos, auditar, ...pessoas,
     descendentes, deptosVisiveis, podeVer, podeEditar, garantirVer, garantirEditar, exigirPerfil, filtroEscopo,
     tem, temAlguma, exigir, exigirCorporativo, veTudo, perfilDe, listarPerfis, salvarPerfil, excluirPerfil, acessoDe,
     podeVerRemuneracao, exigirRemuneracao,

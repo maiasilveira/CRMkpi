@@ -26,6 +26,7 @@ function montarNav() {
   marcarNav();
   const admin = [
     ['#/departamentos', 'Estrutura organizacional', true],
+    ['#/admin/pessoas', 'Pessoas', pode('admin.estrutura') || pode('kpi.editar')],
     ['#/admin/integracoes', 'Integrações', temModulo('indicadores') && pode('kpi.ver') && pode('kpi.envio')],
     ['#/admin/usuarios', 'Usuários', pode('admin.usuarios')], ['#/admin/perfis', 'Perfis de acesso', pode('admin.usuarios')],
     ['#/admin/tokens', 'Tokens de API', pode('admin.config')], ['#/admin/config', 'Configurações', pode('admin.config')],

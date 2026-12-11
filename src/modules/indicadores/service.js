@@ -57,6 +57,7 @@ function criarIndicadoresService(db, core) {
       rotulo_realizado: E.texto(d.rotulo_realizado, 'rotulo_realizado'),
       rotulo_base: E.texto(d.rotulo_base, 'rotulo_base'),
     };
+    vincularPessoas(ind, d);
     if (ind.tipo === 'calculado') ind.forma_lancamento = 'direto';
     if (ind.forma_lancamento === 'direto') { ind.rotulo_realizado = null; ind.rotulo_base = null; }
     if (ind.perspectiva) E.umDe(ind.perspectiva, 'perspectiva', chavesPerspectivas());
@@ -68,6 +69,24 @@ function criarIndicadoresService(db, core) {
     const erros = calc.validarFaixa(ind);
     if (erros.length) throw new E.ErroValidacao(erros.join('; '));
     return ind;
+  }
+
+  /**
+   * Responsável e gestor imediato vêm do cadastro de pessoas (responsavel_id / gestor_id). Quem manda só o nome
+   * (planilhas, API) tem o nome ligado à pessoa de mesma grafia, criada se ainda não existir. Sem gestor informado,
+   * vale o gestor imediato cadastrado para o responsável.
+   */
+  function vincularPessoas(ind, d) {
+    let resp = null;
+    if (d.responsavel_id !== undefined && d.responsavel_id !== '' && d.responsavel_id !== null) resp = core.obterPessoa(E.numero(d.responsavel_id, 'responsavel_id'));
+    else if (d.responsavel_id === undefined && ind.responsavel) resp = core.resolverPessoa(ind.responsavel, { departamento_id: ind.departamento_id });
+    ind.responsavel_id = resp?.id ?? null;
+    ind.responsavel = resp?.nome ?? null;
+    let gestor = null;
+    if (d.gestor_id !== undefined && d.gestor_id !== '' && d.gestor_id !== null) gestor = core.obterPessoa(E.numero(d.gestor_id, 'gestor_id'));
+    else if (d.gestor_id === undefined && E.texto(d.gestor, 'gestor')) gestor = core.resolverPessoa(d.gestor);
+    else if (d.gestor_id === undefined && resp?.gestor_id) gestor = core.obterPessoa(resp.gestor_id);
+    ind.gestor_id = gestor?.id ?? null;
   }
 
   function enriquecer(ind) {
@@ -100,8 +119,8 @@ function criarIndicadoresService(db, core) {
     const f = core.filtroEscopo('i.departamento_id');
     if (f.sql) { cond.push('1=1' + f.sql); args.push(...f.args); }
     if (departamento_id) { cond.push('i.departamento_id = ?'); args.push(Number(departamento_id)); }
-    const lista = db.prepare(`SELECT i.*, d.nome AS departamento FROM ind_indicadores i
-        JOIN departamentos d ON d.id = i.departamento_id
+    const lista = db.prepare(`SELECT i.*, d.nome AS departamento, g.nome AS gestor FROM ind_indicadores i
+        JOIN departamentos d ON d.id = i.departamento_id LEFT JOIN pessoas g ON g.id = i.gestor_id
         ${cond.length ? 'WHERE ' + cond.join(' AND ') : ''} ORDER BY d.nome, i.nome`).all(...args).map(enriquecer);
     // Gerência e diretoria de cada área (a própria área ou a primeira acima dela de cada nível), para agrupar e filtrar a lista
     const deps = new Map(db.prepare('SELECT id, nome, tipo, pai_id FROM departamentos').all().map((d) => [d.id, d]));
@@ -126,8 +145,8 @@ function criarIndicadoresService(db, core) {
   }
 
   function obter(id) {
-    const ind = db.prepare(`SELECT i.*, d.nome AS departamento FROM ind_indicadores i
-        JOIN departamentos d ON d.id = i.departamento_id WHERE i.id = ?`).get(id);
+    const ind = db.prepare(`SELECT i.*, d.nome AS departamento, g.nome AS gestor FROM ind_indicadores i
+        JOIN departamentos d ON d.id = i.departamento_id LEFT JOIN pessoas g ON g.id = i.gestor_id WHERE i.id = ?`).get(id);
     if (!ind) throw new E.NaoEncontrado('Indicador');
     core.garantirVer(ind.departamento_id);
     const mapa = metasLigadas();

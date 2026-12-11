@@ -220,6 +220,40 @@ async function responsavelOpcoes(sel) {
   const lista = sel && !cacheResponsaveis.includes(sel) ? [...cacheResponsaveis, sel] : cacheResponsaveis;
   return opcoes(lista.map((n) => [n, n]), sel, 'Todos');
 }
+/** Cadastro de pessoas (responsáveis e gestores), carregado uma vez e renovado quando alguém é incluído. */
+let cachePessoas = null;
+const pessoas = async (renovar) => (cachePessoas && !renovar ? cachePessoas : (cachePessoas = await api('/pessoas')));
+const NOVA_PESSOA = '__nova__';
+/** Opções de pessoas ativas para um select; quem pode cadastrar vê "+ Cadastrar nova pessoa…" no fim da lista. */
+async function pessoaOpcoes(sel, vazio = '—') {
+  const lista = await pessoas();
+  const extra = sel && !lista.some((p) => p.id === Number(sel)) ? [[sel, '(pessoa inativa)']] : [];
+  return opcoes([...lista.map((p) => [p.id, p.nome]), ...extra], sel, vazio)
+    + (podeAlguma('kpi.editar', 'admin.estrutura') ? `<option value="${NOVA_PESSOA}">+ Cadastrar nova pessoa…</option>` : '');
+}
+/** Liga os selects de pessoa: "+ Cadastrar nova pessoa…" pede o nome, cadastra e já seleciona. */
+function ligarSelectsPessoa(raiz, aoMudar) {
+  for (const s of $$('select[data-pessoa]', raiz)) {
+    let anterior = s.value;
+    s.addEventListener('change', tentar(async () => {
+      if (s.value === NOVA_PESSOA) {
+        s.value = anterior;
+        const nome = (prompt('Nome completo da nova pessoa (confira a grafia):') || '').trim();
+        if (!nome) return;
+        const p = await api('/pessoas', { metodo: 'POST', corpo: { nome } });
+        await pessoas(true);
+        for (const outro of $$('select[data-pessoa]', raiz)) {
+          const v = outro === s ? String(p.id) : outro.value;
+          outro.innerHTML = await pessoaOpcoes(v, outro.dataset.vazio || '—');
+          outro.value = v;
+        }
+        toast(`${p.nome} cadastrado(a)`);
+      }
+      anterior = s.value;
+      aoMudar?.(s);
+    }));
+  }
+}
 const vazio = (txt) => `<div class="vazio">${esc(txt)}</div>`;
 const abas = (itens, ativa) => `<div class="abas" role="tablist">${itens.map(([k, t]) => `<button class="aba ${k === ativa ? 'ativa' : ''}" data-aba="${k}" role="tab" aria-selected="${k === ativa}">${t}</button>`).join('')}</div>`;
 

@@ -243,3 +243,50 @@ rota('/auditoria', async (el, _, q) => {
   </tbody></table></div></div>`;
   $('#filtros', el).addEventListener('change', (e) => irPara('#/auditoria?' + qs(dadosForm(e.currentTarget))));
 });
+
+// ---------- Pessoas (responsáveis e gestores imediatos) ----------
+rota('/admin/pessoas', async (el, _, q) => {
+  const [lista, usuarios] = await Promise.all([api('/pessoas?todas=1'), pode('admin.usuarios') || pode('admin.estrutura') ? api('/usuarios') : []]);
+  const gerir = pode('admin.estrutura');
+  const editar = gerir || pode('kpi.editar');
+  const total = (p) => Object.values(p.uso || {}).reduce((s, n) => s + n, 0);
+  const usoTxt = (p) => [p.uso.kpis_responsavel ? `${p.uso.kpis_responsavel} KPI(s) como responsável` : '', p.uso.kpis_gestor ? `${p.uso.kpis_gestor} como gestor` : '',
+    lista.filter((x) => x.gestor_id === p.id).length ? `gestor de ${lista.filter((x) => x.gestor_id === p.id).length} pessoa(s)` : ''].filter(Boolean).join(' · ') || '—';
+  // Possíveis duplicidades: mesmo primeiro nome (ex.: "Cleber" e "Cleber Moreno")
+  const primeiro = (n) => n.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().split(' ')[0];
+  const parecidas = (p) => lista.filter((x) => x.id !== p.id && primeiro(x.nome) === primeiro(p.nome));
+  const busca = (q.busca || '').toLowerCase();
+  const visiveis = lista.filter((p) => !busca || p.nome.toLowerCase().includes(busca));
+  const duplic = lista.filter((p) => p.ativo && parecidas(p).length).length;
+  el.innerHTML = `<div class="cabecalho"><div><h1>Pessoas</h1><div class="muted">Cadastro único de nomes para responsável e gestor imediato dos indicadores. Não dá acesso ao sistema; para isso, crie um usuário e vincule-o aqui.</div></div>
+    ${editar ? '<button class="btn pri" id="novo">+ Pessoa</button>' : ''}</div>
+  ${gerir && duplic ? `<div class="aviso" style="margin-top:0">${duplic} pessoa(s) com o mesmo primeiro nome de outra (marcadas com ⚠). Se forem a mesma pessoa, use <b>Unificar</b> para juntar os cadastros.</div>` : ''}
+  <div class="card"><div class="tabela-wrap"><table><thead><tr><th>Nome</th><th>Área</th><th>Gestor imediato</th><th>Usuário</th><th>Vínculos</th><th>Situação</th><th></th></tr></thead><tbody>
+  ${visiveis.map((p) => `<tr><td><b>${esc(p.nome)}</b>${p.ativo && parecidas(p).length ? ` <span title="Parecida com: ${esc(parecidas(p).map((x) => x.nome).join(', '))}">${selo('atencao', '⚠ parecida')}</span>` : ''}${p.email ? `<div class="muted" style="font-size:12px">${esc(p.email)}</div>` : ''}</td>
+    <td>${esc(p.departamento || '—')}</td><td>${esc(p.gestor || '—')}</td><td>${esc(p.usuario || '—')}</td><td class="muted" style="font-size:13px">${usoTxt(p)}</td>
+    <td>${p.ativo ? selo('atingido', 'Ativa') : selo('cancelado', 'Inativa')}</td>
+    <td style="white-space:nowrap">${editar ? `<button class="btn peq" data-edit="${p.id}">Editar</button>` : ''} ${gerir ? `<button class="btn peq" data-unir="${p.id}">Unificar</button>` : ''} ${gerir && !total(p) && !lista.some((x) => x.gestor_id === p.id) ? `<button class="btn peq" data-excluir="${p.id}">Excluir</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="vazio">Nenhuma pessoa cadastrada</td></tr>'}
+  </tbody></table></div></div>`;
+  const recarregar = () => { cachePessoas = null; };
+  const form = (p = {}) => abrirModal(p.id ? 'Editar pessoa' : 'Nova pessoa', `<form><div class="campos">
+    <label class="largo">Nome completo *<input name="nome" required value="${esc(p.nome)}"></label>
+    <label>E-mail<input type="email" name="email" value="${esc(p.email)}"></label>
+    <label>Área<select name="departamento_id">${deptoOpcoes(p.departamento_id, '—')}</select></label>
+    <label>Gestor imediato<select name="gestor_id">${opcoes(lista.filter((x) => x.id !== p.id && (x.ativo || x.id === p.gestor_id)).map((x) => [x.id, x.nome]), p.gestor_id, '—')}</select></label>
+    ${usuarios.length ? `<label>Usuário do sistema<select name="usuario_id">${opcoes(usuarios.map((u) => [u.id, `${u.nome} (${u.email})`]), p.usuario_id, '— sem usuário —')}</select></label>` : ''}
+    <label class="check"><input type="checkbox" name="ativo" ${p.ativo === 0 ? '' : 'checked'}> Ativa</label></div>
+    <p class="dica">O gestor imediato é preenchido automaticamente nos indicadores quando esta pessoa é escolhida como responsável. Mudar o nome aqui atualiza todos os indicadores dela.</p>${rodape()}</form>`,
+  async (d) => { await api('/pessoas' + (p.id ? '/' + p.id : ''), { metodo: p.id ? 'PUT' : 'POST', corpo: d }); recarregar(); toast(p.id ? 'Pessoa atualizada' : 'Pessoa cadastrada'); });
+  const unificar = (p) => abrirModal('Unificar pessoa', `<form><p>Os vínculos de <b>${esc(p.nome)}</b> (${esc(usoTxt(p))}) passam para a pessoa escolhida abaixo, e o cadastro "${esc(p.nome)}" é excluído. Não dá para desfazer.</p>
+    <div class="campos"><label class="largo">Manter o cadastro de *<select name="destino_id" required>${opcoes([...parecidas(p), ...lista.filter((x) => x.id !== p.id && !parecidas(p).includes(x))].map((x) => [x.id, x.nome]), '', 'Selecione…')}</select></label></div>
+    ${parecidas(p).length ? `<p class="dica">Primeiro na lista: ${esc(parecidas(p).map((x) => x.nome).join(', '))}.</p>` : ''}${rodape('Unificar')}</form>`,
+  async (d) => { const r = await api(`/pessoas/${p.id}/unificar`, { metodo: 'POST', corpo: d }); recarregar(); toast(`Unificado em ${r.nome}`); });
+  if ($('#novo', el)) $('#novo', el).onclick = () => form();
+  el.addEventListener('click', tentar(async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const p = lista.find((x) => x.id === Number(b.dataset.edit || b.dataset.unir || b.dataset.excluir)); if (!p) return;
+    if (b.dataset.edit) form(p);
+    if (b.dataset.unir) unificar(p);
+    if (b.dataset.excluir && confirmar(`Excluir o cadastro de ${p.nome}?`)) { await api('/pessoas/' + p.id, { metodo: 'DELETE' }); recarregar(); toast('Pessoa excluída'); render(); }
+  }));
+});

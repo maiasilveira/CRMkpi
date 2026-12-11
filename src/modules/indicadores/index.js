@@ -14,6 +14,8 @@ module.exports = {
   titulo: 'Indicadores de Desempenho',
   registrar({ app, db, core, notificacoes, agendador, clienteIa }) {
     migrar(db);
+    core.registrarReferenciaPessoa({ tabela: 'ind_indicadores', id: 'responsavel_id', nome: 'responsavel', rotulo: 'kpis_responsavel' });
+    core.registrarReferenciaPessoa({ tabela: 'ind_indicadores', id: 'gestor_id', rotulo: 'kpis_gestor' });
     const service = criarIndicadoresService(db, core);
     const entrada = criarEntradaService(db, core, service);
     const ia = criarIaService(db, core, service, { cliente: clienteIa });

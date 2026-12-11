@@ -53,6 +53,13 @@ function rotasCore(core, modulosAtivos) {
   r.post('/departamentos', (req, res) => res.status(201).json(core.salvarDepartamento(req.body)));
   r.put('/departamentos/:id', (req, res) => res.json(core.salvarDepartamento(req.body, n(req.params.id))));
 
+  // Pessoas (responsáveis e gestores): a lista é aberta a quem usa o sistema; alterações conforme permissão
+  r.get('/pessoas', (req, res) => res.json(core.listarPessoas({ incluirInativas: req.query.todas === '1' })));
+  r.post('/pessoas', (req, res) => res.status(201).json(core.salvarPessoa(req.body || {})));
+  r.put('/pessoas/:id', (req, res) => res.json(core.salvarPessoa(req.body || {}, n(req.params.id))));
+  r.delete('/pessoas/:id', (req, res) => { core.excluirPessoa(n(req.params.id)); res.status(204).end(); });
+  r.post('/pessoas/:id/unificar', (req, res) => res.json(core.unificarPessoas(n(req.params.id), Number(req.body?.destino_id))));
+
   r.get('/usuarios/diretorio', (req, res) => res.json(core.diretorio()));
   r.get('/usuarios', (req, res) => { core.exigir('admin.usuarios', 'admin.estrutura'); res.json(core.listarUsuarios()); });
   r.post('/usuarios', (req, res) => res.status(201).json(core.salvarUsuario(req.body)));

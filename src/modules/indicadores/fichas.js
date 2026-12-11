@@ -3,6 +3,7 @@
 // Uma linha por indicador. Código existente → atualiza; sem código, nome + departamento existentes → atualiza;
 // caso contrário cria. Células vazias numa atualização mantêm o valor atual.
 const E = require('../../core/erros');
+const { chaveNome } = require('../../core/pessoas');
 const { lerPlanilha, numeroDe } = require('../../core/planilha');
 
 const sem = (s) => String(s ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
@@ -49,11 +50,14 @@ function criarFichasService(db, core, ind) {
       polaridade: atual.polaridade, meta: atual.meta, limite_inferior: atual.limite_inferior, limite_superior: atual.limite_superior,
       ativo: atual.ativo, tipo: atual.tipo, formula_calculo: atual.formula_calculo, objetivo_id: atual.objetivo_id,
       forma_lancamento: atual.forma_lancamento, rotulo_realizado: atual.rotulo_realizado, rotulo_base: atual.rotulo_base,
+      responsavel_id: atual.responsavel_id, gestor_id: atual.gestor_id,
     } : { tipo: 'manual' };
     if (tem('codigo')) d.codigo = String(dados.codigo).trim();
     for (const [col, campo] of [['nome', 'nome'], ['responsavel', 'responsavel'], ['unidade', 'unidade'], ['descricao', 'descricao'], ['formula', 'formula'], ['fonte', 'fonte_dados']]) {
       if (tem(col)) d[campo] = String(dados[col]).trim();
     }
+    // Responsável pelo nome da planilha (ligado ao cadastro de pessoas); o gestor segue o cadastro do novo responsável
+    if (tem('responsavel') && chaveNome(d.responsavel) !== chaveNome(atual?.responsavel)) { delete d.responsavel_id; delete d.gestor_id; }
     if (tem('departamento')) {
       const ref = sem(dados.departamento);
       const dep = ctx.deptos.find((x) => sem(x.nome) === ref || (x.sigla && sem(x.sigla) === ref));

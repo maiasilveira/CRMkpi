@@ -25,7 +25,8 @@ async function formIndicador(i = {}) {
     <label>Código<input name="codigo" value="${esc(i.codigo)}" placeholder="Ex.: COM-01"></label>
     <label class="largo">Nome *<input name="nome" required value="${esc(i.nome)}"></label>
     <label>Departamento *<select name="departamento_id" required>${deptoOpcoesEditaveis(i.departamento_id, 'Selecione…', 'kpi.editar')}</select></label>
-    <label>Responsável<input name="responsavel" value="${esc(i.responsavel)}" list="dlPessoas"></label>
+    <label>Responsável<select name="responsavel_id" data-pessoa data-vazio="—" id="respInd">${await pessoaOpcoes(i.responsavel_id)}</select></label>
+    <label>Gestor imediato<select name="gestor_id" data-pessoa data-vazio="—" id="gestorInd">${await pessoaOpcoes(i.gestor_id)}</select></label>
     <label>Unidade<input name="unidade" value="${esc(i.unidade)}" placeholder="%, R$, dias…"></label>
     <label>Frequência<select name="frequencia">${opcoes([['mensal', 'Mensal'], ['bimestral', 'Bimestral'], ['trimestral', 'Trimestral'], ['semestral', 'Semestral'], ['anual', 'Anual']], i.frequencia || 'mensal')}</select></label>
     <label>Perspectiva (BSC)<select name="perspectiva">${await perspectivaOpcoes(i.perspectiva, '—')}</select></label>
@@ -58,6 +59,12 @@ function ligarFormIndicador(corpo) {
     for (const l of $$('.campo-razao', corpo)) l.style.display = razao ? '' : 'none';
   };
   $('#tipoInd', corpo).onchange = sync; $('#formaInd', corpo).onchange = sync; sync();
+  // Ao escolher o responsável, o gestor imediato vem do cadastro da pessoa (e pode ser trocado)
+  ligarSelectsPessoa(corpo, async (s) => {
+    if (s.id !== 'respInd' || !s.value) return;
+    const p = (await pessoas()).find((x) => x.id === Number(s.value));
+    if (p?.gestor_id) $('#gestorInd', corpo).value = String(p.gestor_id);
+  });
 }
 
 // Formas com % calculado a partir de Realizado e Base (espelha src/modules/indicadores/formas.js)
@@ -401,7 +408,7 @@ rota('/indicadores/:id', async (el, { id }, q) => {
     <div class="stat"><div class="rot">Meta / range</div><div style="font-weight:600;margin-top:4px">${esc(faixaTexto(ind))}</div></div>
     ${stat(`Último valor ${ult ? '(' + mesBR(ult.periodo) + ')' : ''}`, ult ? fmt(ult.valor) : '—', ult?.status === 'atingido' ? 'ok' : ult?.status === 'atencao' ? 'at' : ult ? 'er' : '')}
     <div class="stat"><div class="rot">Tendência / estabilidade</div><div style="margin-top:6px">${selo(ind.tendencia)} ${cep.suficiente ? selo(cep.ultimo_instavel ? 'desvio' : cep.estavel ? 'atingido' : 'atencao', cep.ultimo_instavel ? 'Fora de controle' : cep.estavel ? 'Processo estável' : 'Sinais de instabilidade') : ''}</div></div>
-    <div class="stat"><div class="rot">Ficha</div><div class="muted" style="font-size:13px">${rot(ind.tipo)} · ${rot(ind.polaridade)} · ${esc(ind.frequencia)}<br>${esc(ind.responsavel || 'sem responsável')}${ind.perspectiva ? ' · ' + esc(nomePerspectiva(ind.perspectiva)) : ''}
+    <div class="stat"><div class="rot">Ficha</div><div class="muted" style="font-size:13px">${rot(ind.tipo)} · ${rot(ind.polaridade)} · ${esc(ind.frequencia)}<br>${esc(ind.responsavel || 'sem responsável')}${ind.gestor ? ' · gestor: ' + esc(ind.gestor) : ''}${ind.perspectiva ? ' · ' + esc(nomePerspectiva(ind.perspectiva)) : ''}
       ${ind.tipo === 'calculado' ? `<br><code>${esc(ind.formula_calculo)}</code>` : ''}</div></div>
   </div>
   ${abas([['geral', 'Evolução e medições'], ['analises', `Análises e planos (${analises.length}/${planos.length})`], ['sazonal', 'Metas por período'], ['historico', 'Histórico da ficha'], ['colab', 'Comentários e anexos']], aba)}

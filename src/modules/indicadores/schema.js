@@ -150,6 +150,30 @@ const PASSOS = [
     enviado_em TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (periodo, tipo, responsavel)
   );`,
+  // v5 — responsável e gestor imediato vinculados ao cadastro de pessoas. Cada grafia já digitada vira uma pessoa
+  // (grafias iguais sem acento/maiúsculas viram uma só); as demais duplicidades são unificadas na tela de Pessoas.
+  (d) => {
+    addColuna(d, 'ind_indicadores', 'responsavel_id', 'INTEGER REFERENCES pessoas(id)');
+    addColuna(d, 'ind_indicadores', 'gestor_id', 'INTEGER REFERENCES pessoas(id)');
+    const { chaveNome, nomeApresentavel } = require('../../core/pessoas');
+    const grupos = new Map();
+    for (const i of d.prepare("SELECT id, responsavel, departamento_id FROM ind_indicadores WHERE TRIM(COALESCE(responsavel,'')) <> ''").all()) {
+      const k = chaveNome(i.responsavel);
+      if (!grupos.has(k)) grupos.set(k, []);
+      grupos.get(k).push(i);
+    }
+    const existentes = new Map(d.prepare('SELECT id, nome FROM pessoas').all().map((p) => [chaveNome(p.nome), p.id]));
+    const maisComum = (valores) => { const c = new Map(); for (const v of valores) c.set(v, (c.get(v) || 0) + 1); return [...c.entries()].sort((a, b) => b[1] - a[1])[0][0]; };
+    const ins = d.prepare('INSERT INTO pessoas (nome, departamento_id) VALUES (?,?)');
+    const upd = d.prepare('UPDATE ind_indicadores SET responsavel_id=?, responsavel=? WHERE id=?');
+    for (const [k, inds] of grupos) {
+      const nome = nomeApresentavel(maisComum(inds.map((i) => i.responsavel.replace(/\s+/g, ' ').trim())));
+      const id = existentes.get(k) ?? Number(ins.run(nome, maisComum(inds.map((i) => i.departamento_id))).lastInsertRowid);
+      existentes.set(k, id);
+      const final = d.prepare('SELECT nome FROM pessoas WHERE id=?').get(id).nome;
+      for (const i of inds) upd.run(id, final, i.id);
+    }
+  },
 ];
 
 module.exports = function migrarIndicadores(db) {
